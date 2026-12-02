@@ -729,7 +729,8 @@ class RingNCE(AuxLoss):
     The inner radius is **derived, not configured**: ``ring_inner_hops: 0`` takes the local
     component's reach off the module being trained (:func:`~interscale.tl.local_reach_hops`), the
     same number the mask is built with. A term making a claim about the mask should not be able to
-    disagree with it.
+    disagree with it. A module without a local component (a GlobalModel, reach 0) has no such
+    number and no core at 0 hops: it must set ``ring_inner_hops`` >= 1 itself (refused otherwise).
 
     ``ring_outer_hops`` is the parameter with no safe default. It decides how far out the term
     pushes; unbounded would make the positive the slide mean.
@@ -751,8 +752,10 @@ class RingNCE(AuxLoss):
         configured_inner = int(contrastive.ring_inner_hops)
         self.derived_inner = configured_inner == 0
         # What the local component mixed, read off the module this term trains: the number the
-        # attention mask was built with. 0 is a real value -- no local component, or one that does
-        # no message passing -- and makes the core the anchor alone.
+        # attention mask was built with. 0 is a real value -- no local component (GlobalModel), or
+        # one that does no message passing -- but the core excludes the anchor (`ring_membership`),
+        # so a 0-hop core is EMPTY: every anchor would be dropped and the term would be 0 in every
+        # step. That is refused below; such a model takes an explicit `ring_inner_hops`.
         reach = local_reach_hops(module) if module is not None else None
         if self.derived_inner and reach is None:
             raise ValueError(
@@ -762,6 +765,17 @@ class RingNCE(AuxLoss):
             )
         self.inner_hops = reach if self.derived_inner else configured_inner
         self.outer_hops = int(contrastive.ring_outer_hops)
+
+        if self.inner_hops == 0:
+            # Until 2026-12-02 this trained silently with the term at 0 (bench_contrastive's
+            # transformer-only ring arms: `_ring_nce_kept` 0.0 throughout).
+            raise ValueError(
+                "ring_nce: the module has no local reach (0 hops: no local component), so the derived "
+                "inner radius is 0 and the core -- the term's negative, which excludes the anchor -- is "
+                "empty for every anchor; the term would be 0 in every step. Set "
+                "optim.contrastive.ring_inner_hops >= 1 explicitly (e.g. the GCN's reach, 2, to match "
+                "the dual model's ring)."
+            )
 
         if self.outer_hops <= self.inner_hops:
             raise ValueError(
@@ -773,7 +787,9 @@ class RingNCE(AuxLoss):
         if self.n_negatives < 1:
             raise ValueError(f"optim.contrastive.ring_n_negatives must be >= 1, got {self.n_negatives}.")
 
-        if not self.derived_inner and reach is not None and configured_inner != reach:
+        # Only a module with a local reach has a mask's edge to disagree with; without one (reach 0)
+        # the explicit radius is the only valid setting, not an ablation.
+        if not self.derived_inner and reach and configured_inner != reach:
             warnings.warn(
                 f"optim.contrastive.ring_inner_hops is {configured_inner} but the local component "
                 f"mixes {reach} hops, which is what the attention mask blocks, so the ring does not "

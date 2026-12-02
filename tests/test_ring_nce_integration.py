@@ -56,12 +56,39 @@ def test_the_inner_radius_is_the_modules_local_reach():
     assert term.derived_inner
 
 
-def test_no_local_reach_makes_the_core_the_anchor_alone():
-    """A GlobalModel has no local component, so its reach is 0 and the ring starts at the anchor's
-    direct neighbours. Reading 0 as "unset" would invent a neighbourhood nothing aggregated."""
-    term = build_aux_losses(_cfg(), _tiny_module(local_mask_hops=0)).terms["ring_nce"]
+def test_no_local_reach_is_refused_because_the_core_would_be_empty():
+    """A GlobalModel has no local component, so the derived inner radius is 0. The core excludes the
+    anchor, so a 0-hop core is empty, every anchor is dropped and the term is 0 in every step (it
+    trained silently that way until 2026-12-02). It must be refused, not run."""
+    with pytest.raises(ValueError, match="core .* is\\s+empty"):
+        build_aux_losses(_cfg(), _tiny_module(local_mask_hops=0))
 
-    assert term.inner_hops == 0
+
+def test_a_model_without_local_reach_takes_an_explicit_inner_radius_without_warning():
+    """Without a local component there is no mask edge to disagree with: the explicit radius is the
+    only valid setting, so it must not warn as an ablation would."""
+    import warnings
+
+    module = _tiny_module(local_mask_hops=0)
+    with warnings.catch_warnings():
+        warnings.filterwarnings("error", message=".*does not start where")
+        term = build_aux_losses(_cfg(ring_inner_hops=1), module).terms["ring_nce"]
+
+    assert term.inner_hops == 1
+    assert not term.derived_inner
+
+
+def test_with_an_explicit_inner_radius_a_model_without_local_reach_trains_the_term():
+    """The end-to-end guard for the silent failure: anchors are kept and the term is non-zero."""
+    module = _tiny_module(local_mask_hops=0)
+    composite = build_aux_losses(_cfg(ring_inner_hops=1), module)
+    batch = next(iter(_tiny_datamodule().train_dataloader()))
+    out = module._common_step(batch, "regression", "node")
+
+    _, reported = composite(out, batch)
+
+    assert reported["_ring_nce_kept"].item() > 0
+    assert reported["ring_nce"].item() > 0
 
 
 def test_a_derived_inner_radius_needs_the_module():

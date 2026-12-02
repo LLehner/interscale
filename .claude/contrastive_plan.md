@@ -27,7 +27,7 @@ verified. The branch still exists but is behind; do not commit to it.
 | 0b — probe battery | **done** — online probes (`b88b76f`), split-independence check (`ddfccdc`), attention-flow control (`cd15021`, `11a2622`) | 201 tests pass; `noise_00` reads ~0.02 R2 on a real synth_data_0 run; the flow control's sign convention is pinned against `compute_hierarchical_net_flow`. **Not yet run against a real trained attention matrix** — see below | 2026-09-16 |
 | 1 — VICReg | **implemented, unverified** — all three terms, selectable beside *or instead of* reconstruction, on the local or the global embedding | 237 tests pass; equivalence harness IDENTICAL; runs end to end through `GlobalModel` and `CombinedModel` (dual and single decoder) and on a local-only GCN. **No verified training run yet**: a real run was launched and produced probe numbers, but see 'What the probes cannot tell you' — they do not settle anything | 2026-09-16 → 09-18 |
 | 2 — context NCE, composition-matched negatives | **implemented, unverified** — one pass, contiguous composition-matched negatives, `scattered`/`match_composition` ablations | 275 tests pass; equivalence harness IDENTICAL across 4 cases / 12 epoch records; runs end to end through the training plan in the hybrid. **No verified training run yet** — and see the two predicted failure modes below, neither of which a falling loss would rule out | 2026-09-18 |
-| 2b — ring NCE (positive: outer ring; negative: the GNN's own neighbourhood) | **implemented, unverified** — replaces the planned distant-same-slide pairing, see below | 307 tests pass; equivalence harness IDENTICAL across 4 cases / 12 epoch records. **No training run yet** | 2026-09-21 |
+| 2b — ring NCE (positive: outer ring; negative: the GNN's own neighbourhood) | **implemented; first runs 2026-12-01 (B7, synth_spot)**: active on the dual (kept 1.0), a NO-OP on a GlobalModel (reach 0 -> empty core, kept 0.0). **Fixed 2026-12-02:** reach 0 with a derived radius is refused; a GlobalModel sets `ring_inner_hops` >= 1 itself (no mismatch warning then). Earlier: replaces the planned distant-same-slide pairing, see below | 2026-12-02: test_ring_nce + _integration + test_aux_losses 53 pass, each new test fails its mutant. 2026-09-21: 307 tests pass; equivalence harness IDENTICAL across 4 cases / 12 epoch records | 2026-12-02 |
 | 3 — two views (NT-Xent / VICReg invariance) | not started | | |
 | 4 — interaction-destroying negatives | not started | | |
 
@@ -1288,3 +1288,22 @@ Things that fail silently rather than loudly:
 `train/aux_losses.SparseKeyPenalty` (weight `optim.aux_loss_weights.sparse_keys`, default 0, never built): reads `ViewOutput.attn_penalty`, which the
 hierarchical attention fills; refuses a model without a hierarchy and a bin column missing from `dataset.extra_obs_keys`; reports 0 without gradient on a
 pass that has none. Design and invariants: `hierarchical_attention_plan.md`, "Sparse-key penalty". Status: built, tested, not run.
+
+
+## Ring NCE on a model without a local component (2026-12-02)
+
+B7 (`bench_contrastive`, 2026-12-01, benchmark_plan.md "B7 read") trained ring NCE on the transformer-only model (GlobalModel) at weights
+0.1 and 1. `local_reach_hops` is 0 there, so the derived inner radius was 0; `ring_membership` excludes the centre from the core, so the core
+was empty, `usable_anchors` dropped every anchor and the term returned 0 in every step (`_ring_nce_kept` 0.0, train loss = the arm without
+the term). The comment in `RingNCE.__init__` claimed a 0-hop core is "the anchor alone"; `test_no_local_reach_makes_the_core_the_anchor_alone`
+checked only `inner_hops == 0`, so it passed. Fix:
+- `RingNCE.__init__` raises when the inner radius resolves to 0 (only possible as a derived radius on a module without local reach), naming
+  `ring_inner_hops` as the remedy; comment and class docstring corrected.
+- The mismatch warning fires only for a module WITH a local reach: without one there is no mask edge to disagree with, so an explicit
+  radius is the only valid setting, not an ablation.
+- Tests: the old test replaced by `test_no_local_reach_is_refused_because_the_core_would_be_empty`; new
+  `test_a_model_without_local_reach_takes_an_explicit_inner_radius_without_warning` and
+  `test_with_an_explicit_inner_radius_a_model_without_local_reach_trains_the_term` (kept > 0, loss > 0). Mutants (raise removed; old warning
+  rule) each fail one test.
+- What the term means on a GlobalModel: the core is no longer "what the GCN mixed" but a chosen near neighbourhood; B7's rerun uses 2 hops,
+  the dual's GCN reach, so both models contrast the same ring (hops 3-6) with the same core (hops 1-2). A different radius is a free choice there.
