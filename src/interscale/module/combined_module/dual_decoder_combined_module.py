@@ -107,7 +107,20 @@ class DualDecoderCombinedModule(BaseModule):
         y_pred_all = self.local_module.decoder.forward(local_embedding)
         return y_pred_all if node_idx is None else y_pred_all[node_idx]
 
-    def predict_global(self, global_embedding, src_padding_mask, prediction_level):
+    @property
+    def own_cell_skip(self) -> bool:
+        """The global head's own-cell skip (``model.decoder.own_cell_skip``), carried by the transformer's module as in a
+        GlobalModel: the global head adds ``W_o`` times what :meth:`GlobalModule.own_cell_input` reads (2026-12-02, so the
+        dual model's transformer can be the transformer-only model's exactly; benchmark_plan.md, "B5 matched")."""
+        return bool(self.global_module.own_cell_skip)
+
+    @property
+    def own_cell_skip_input(self) -> str:
+        """What the global head's own-cell skip reads: ``raw`` (the cell's own visible genes). The token form is refused for a
+        dual model: its tokens are the GCN's output, which mixes in the neighbours (``GlobalModule.__init__``)."""
+        return self.global_module.own_cell_skip_input
+
+    def predict_global(self, global_embedding, src_padding_mask, prediction_level, own_embedding=None, node_idx=None):
         """Predict with the global decoder.
 
         Parameters
@@ -118,6 +131,10 @@ class DualDecoderCombinedModule(BaseModule):
             Padding mask. Size: [B, S+1]
         prediction_level: Literal["node", "graph"]
             Level of prediction
+        own_embedding, node_idx: torch.Tensor | None
+            Under :attr:`own_cell_skip`: what the skip reads (``self.global_module.own_cell_input(batch, local_embedding)``,
+            batch node order) and the node index of each kept token, as :meth:`GlobalModule.predict` takes them. Required
+            then (the global module refuses to predict without them); ignored otherwise.
 
         Returns
         -------
@@ -125,7 +142,9 @@ class DualDecoderCombinedModule(BaseModule):
             Size: [N, C] or [N, F] where N depends on prediction_level
         """
         # Get predictions from global decoder
-        y_pred = self.global_module.predict(global_embedding, src_padding_mask, prediction_level)
+        y_pred = self.global_module.predict(
+            global_embedding, src_padding_mask, prediction_level, own_embedding=own_embedding, node_idx=node_idx
+        )
         return y_pred
 
     @property
@@ -187,11 +206,9 @@ class DualDecoderCombinedModule(BaseModule):
         loss_mask = None
         parts = None
 
-        # Predict from global embedding (one row per cell the padding kept)
-        y_pred_global = self.predict_global(global_embedding, src_padding_mask, prediction_level)
-
         if prediction_task == "classification" and prediction_level == "graph":
             # One prediction per graph, so there is no local/global pairing to do.
+            y_pred_global = self.predict_global(global_embedding, src_padding_mask, prediction_level)
             y_true = batch.y[batch.ptr[:-1]]
             y_pred_combined = y_pred_global
             y_true_combined = y_true
@@ -203,6 +220,19 @@ class DualDecoderCombinedModule(BaseModule):
             y_true, padded_node_idx, entry_mask = self.global_module._process_batch_for_metrics(
                 batch, prediction_task, prediction_level, pad_index_nodes
             )
+            # The global head from the global embedding (one row per cell the padding kept); under `own_cell_skip` plus the
+            # cell's own input around the transformer (the masked batch: a hidden entry is MASK_VALUE), as in a GlobalModel.
+            # Without the skip the parts are the decoder's output alone, the same tensor `predict` gave before.
+            global_parts = self.global_module.predict_parts(
+                global_embedding,
+                src_padding_mask,
+                prediction_level,
+                own_embedding=self.global_module.own_cell_input(batch_masked, local_embedding),
+                node_idx=padded_node_idx,
+            )
+            y_pred_global, *rest = global_parts.values()
+            for part in rest:
+                y_pred_global = y_pred_global + part
 
             # Both branches gathered by the SAME index, so row i of each is the same cell.
             y_pred_local = self.predict_local(local_embedding, padded_node_idx)
@@ -214,7 +244,13 @@ class DualDecoderCombinedModule(BaseModule):
                 # is read by the influence readouts, which differentiate it. A residual head's local part is the detached one
                 # the sum used.
                 local_part = y_pred_local if self.additive else y_pred_local.detach()
-                parts = {"global": {"local": local_part, "global": y_pred_global_decoded}}
+                if "own_cell" in global_parts:
+                    parts = {"global": {"local": local_part, "global": global_parts["context"], "own_cell": global_parts["own_cell"]}}
+                else:
+                    parts = {"global": {"local": local_part, "global": y_pred_global_decoded}}
+            elif "own_cell" in global_parts:
+                # The global head is the transformer's part plus the own-cell skip, named as a GlobalModel's parts.
+                parts = {"global": dict(global_parts)}
 
             if entry_mask is None:
                 # Node-level classification: the masked cells are the supervision targets, so

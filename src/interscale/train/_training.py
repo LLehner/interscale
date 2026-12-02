@@ -60,7 +60,7 @@ class NodeMaskingTrainingPlan:
 
         The config validator does not know the model type: ``optim.regime_loss`` splits the two heads of a
         dual-decoder CombinedModel, ``model.decoder.additive`` adds that pair's decoders into one prediction, and
-        ``model.decoder.own_cell_skip`` adds a cell's own token to a GlobalModel's prediction, and
+        ``model.decoder.own_cell_skip`` adds a cell's own token to a GlobalModel's prediction (or a dual model's global head), and
         ``model.global_component.parameters.context_only`` changes the transformer. Any other model has no such
         part, and would train the plain objective.
         """
@@ -89,8 +89,8 @@ class NodeMaskingTrainingPlan:
             )
         if self._cfg.model.decoder.get("own_cell_skip", False) and not getattr(self.module, "own_cell_skip", False):
             raise ValueError(
-                "model.decoder.own_cell_skip adds a cell's own token to the prediction of a GlobalModel; this "
-                "model has none to add."
+                "model.decoder.own_cell_skip adds a cell's own token to the prediction of a GlobalModel or of a "
+                "dual-decoder CombinedModel's global head; this model has none to add."
             )
         wants_section = self._cfg.model.decoder.get("section_offset", "none") != "none"
         if wants_section and getattr(self.module, "section_offset", "none") == "none":

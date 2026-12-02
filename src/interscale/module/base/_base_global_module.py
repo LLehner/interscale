@@ -176,10 +176,13 @@ class GlobalModule(BaseModule):
                 f"own_cell_skip_input {own_cell_skip_input!r} sets what the own-cell skip reads, but it is off."
             )
         if self.own_cell_skip:
-            if self.type_gex_embedding is None:
+            if self.type_gex_embedding is None and self.own_cell_skip_input != "raw":
+                # A CombinedModel's tokens are the local component's output, which mixes in the neighbours: no token of the
+                # cell's own to skip. Its raw visible genes are (the dual model's global head, 2026-12-02).
                 raise ValueError(
                     "own_cell_skip adds the cell's own token to the prediction, but this global module has none: "
-                    "a CombinedModel's tokens are the local component's output. Use it in a GlobalModel."
+                    "a CombinedModel's tokens are the local component's output. Use it in a GlobalModel, or set "
+                    "own_cell_skip_input raw (the cell's own visible genes)."
                 )
             # Zeros, not an initialiser: no draw from the global RNG, so every other weight is initialised as
             # without the skip, and the model starts as the one without it.

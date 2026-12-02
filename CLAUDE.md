@@ -370,8 +370,9 @@ Invariants:
   `mask_genes`), and `deep` needs discs wider than `depth_um`; the validator says so. A model without two heads refuses
   the option in `train()` (`_refuse_unsupported_options`).
 
-`model.decoder.own_cell_skip` (GlobalModel only; default off) adds the cell's own token to its prediction around the
-transformer: `y = decoder(h_global) + W_o e_own` (`GlobalModule.predict(..., own_embedding=, node_idx=)`, which refuses to
+`model.decoder.own_cell_skip` (GlobalModel; since 2026-12-02 also a dual-decoder CombinedModel's global head, with
+`own_cell_skip_input: raw` only -- its tokens are the GCN's output, so it has no token of the cell's own; default off) adds the
+cell's own token to its prediction around the transformer: `y = decoder(h_global) + W_o e_own` (`GlobalModule.predict(..., own_embedding=, node_idx=)`, which refuses to
 run without them). `e_own` is `gex_embedding` of the *masked* batch, so no hidden entry reaches it; `W_o` starts at zero
 and draws no random number. Any new caller of `predict` on such a module must pass both. The decoder type and the skip
 are in the checkpoint name (`dec-<type>[-skip|-skipraw]_`; the plain linear decoder adds nothing).

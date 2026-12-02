@@ -165,7 +165,14 @@ class CombinedModel(NodeMaskingTrainingPlan, BaseModel):
                     batch, local_embedding
                 )
             # no masking during evaluation
-            y_pred_global = self.module.predict_global(global_embedding, src_padding_mask, self.prediction_level)
+            skip = {}
+            if getattr(self.module, "own_cell_skip", False):
+                # The global head's own-cell skip reads the clean batch here (every entry), as a GlobalModel's at inference.
+                skip = {
+                    "own_embedding": self.module.global_module.own_cell_input(batch, local_embedding),
+                    "node_idx": torch.as_tensor(pad_index_nodes[0], dtype=torch.long, device=local_embedding.device),
+                }
+            y_pred_global = self.module.predict_global(global_embedding, src_padding_mask, self.prediction_level, **skip)
             if getattr(self.module, "global_is_sum", False):
                 # The global head's prediction is the sum of the two decoders (a residual or an additive decoder), with
                 # the local predictions brought into token order (one graph per batch here).
