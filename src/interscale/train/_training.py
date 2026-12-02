@@ -498,8 +498,11 @@ class NodeMaskingTrainingPlan:
                 print(f"Best {performance_callback.monitor}: {performance_callback.best_score:.4f}")
 
         if self._cfg.model.save is not None:
-            print("Model checkpoint will be saved in: ", self._cfg.model.save + run_name + "model.ckpt")
-            trainer.save_checkpoint(self._cfg.model.save + run_name + "model.ckpt")
+            # Inside the save folder, next to the best checkpoint and the .pt; the old `save + run_name` concatenation wrote it beside
+            # the folder whenever model.save lacked a trailing slash. BaseModel.load's .ckpt fallback looks for it here.
+            final_ckpt = os.path.join(self._cfg.model.save, run_name + "model.ckpt")
+            print("Model checkpoint will be saved in: ", final_ckpt)
+            trainer.save_checkpoint(final_ckpt)
             self.save(self._cfg.model.save)
 
         # Close WandB logger if it was used
