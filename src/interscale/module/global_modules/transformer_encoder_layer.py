@@ -26,17 +26,25 @@ def cell_positions(x: Tensor, key_padding_mask: Tensor | None) -> Tensor:
     return cells
 
 
-def center_tokens(x: Tensor, cells: Tensor) -> Tensor:
+def sequence_mean(x: Tensor, cells: Tensor) -> Tensor:
+    """``[1, N, E]``: each sequence's mean over its cell tokens (CLS and padding left out)."""
+    weight = cells.T.unsqueeze(-1).to(x.dtype)  # [L, N, 1]
+    return (x * weight).sum(0, keepdim=True) / weight.sum(0, keepdim=True).clamp_min(1.0)
+
+
+def center_tokens(x: Tensor, cells: Tensor, mean: Tensor | None = None) -> Tensor:
     """Each sequence's tokens minus the mean of its cell tokens, layer-normalised without affine weights.
 
     What queries and keys are computed from under ``attention.center_qk``. Most of every spot's
     expression is the profile all spots share, so raw tokens are nearly identical and their dot
     products barely tell keys apart; subtracting the sequence mean leaves what differs between
     spots, and the normalisation gives it the scale a token had before.
+
+    ``mean`` (``[E]``), when given, replaces the sequence mean: a fixed centre that carries nothing of the sequence
+    (``evaluation.context_split``'s restricted passes, where the slide mean would bring every cell of the slide back in).
     """
-    weight = cells.T.unsqueeze(-1).to(x.dtype)  # [L, N, 1]
-    mean = (x * weight).sum(0, keepdim=True) / weight.sum(0, keepdim=True).clamp_min(1.0)
-    return F.layer_norm(x - mean, x.shape[-1:])
+    centre = sequence_mean(x, cells) if mean is None else mean.to(dtype=x.dtype, device=x.device).reshape(1, 1, -1)
+    return F.layer_norm(x - centre, x.shape[-1:])
 
 
 def mean_pairwise_cosine(x: Tensor, cells: Tensor) -> Tensor:
@@ -119,6 +127,11 @@ class CustomTransformerEncoderLayer(TransformerEncoderLayer):
         # pairwise cosine of the cell tokens entering attention, before any centring, per sequence.
         self.record_tokens = False
         self.token_cosine = None
+        # `evaluation.context_split` (off: None / False): `center_mean` ([E]) replaces each sequence's mean in `center_tokens`;
+        # with `record_center` every pass appends its sequences' means ([N, E], detached) to `center_record`.
+        self.center_mean = None
+        self.record_center = False
+        self.center_record = []
 
     def save_attn_gradients(self, attn_gradients):
         self.attn_gradients = attn_gradients
@@ -174,10 +187,12 @@ class CustomTransformerEncoderLayer(TransformerEncoderLayer):
             if self.record_tokens:
                 self.token_cosine = mean_pairwise_cosine(memory.detach(), cells)
             if self.center_qk:
+                if self.record_center:
+                    self.center_record.append(sequence_mean(memory, cells)[0].detach())
                 if self_attention:
-                    query = key = center_tokens(x, cells)
+                    query = key = center_tokens(x, cells, self.center_mean)
                 else:
-                    query, key = center_tokens(x, cells), center_tokens(memory, cells)
+                    query, key = center_tokens(x, cells, self.center_mean), center_tokens(memory, cells, self.center_mean)
         attn_output, attn_output_weights = self.self_attn(
             query,
             key,

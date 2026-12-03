@@ -1051,6 +1051,62 @@ def create_transformer_attention_mask_from_edges(
     return mask.repeat_interleave(num_heads, dim=0)
 
 
+def restrict_to_neighbourhood(
+    mask: torch.Tensor,
+    edge_index: torch.Tensor,
+    batch: torch.Tensor,
+    index_nodes: list,
+    num_heads: int,
+    *,
+    n_hops: int,
+) -> torch.Tensor:
+    """``mask`` (boolean ``[B * heads, S + 1, S + 1]``, True = blocked, CLS last, left-padded) with every cell query
+    restricted to the cells within ``n_hops`` hops of it on ``edge_index`` (0: no other cell).
+
+    The evaluation's restricted context (``evaluation.context_split``): with one hop per layer, an ``L``-layer encoder
+    then reads exactly the ``L``-hop receptive field of an ``L``-layer GCN on the same graph. What the mask blocked
+    already stays blocked (the diagonal of the default mask); CLS is closed as a key for every cell query (it reads the
+    whole sequence); a cell query left without any key attends to itself (its own token, no other cell: a softmax row
+    must keep one key). The CLS row and the padding rows are not touched.
+    """
+    if n_hops < 0:
+        raise ValueError(f"n_hops must be >= 0, got {n_hops}.")
+    batch = batch.to(torch.long)
+    num_batch = int(batch.max().item()) + 1
+    width = mask.shape[-1]
+    max_seq_len = width - 1
+    if mask.shape[0] != num_batch * num_heads or mask.dtype != torch.bool:
+        raise ValueError(f"expected a boolean [{num_batch * num_heads}, {width}, {width}] mask, got {tuple(mask.shape)} {mask.dtype}.")
+    closed = torch.zeros((num_batch, width, width), dtype=torch.bool, device=mask.device)
+    cell_rows = torch.zeros((num_batch, width), dtype=torch.bool, device=mask.device)
+    for b in range(num_batch):
+        nodes_b = torch.nonzero(batch == b, as_tuple=False).flatten()
+        n_b = int(nodes_b.numel())
+        if n_b == 0:
+            continue
+        kept = torch.as_tensor(index_nodes[b], dtype=torch.long, device=edge_index.device)
+        s = int(kept.numel())
+        lo = max_seq_len - s
+        cell_rows[b, lo:max_seq_len] = True
+        closed[b, lo:max_seq_len, :] = True  # every key of a cell query, CLS and padding included ...
+        if n_hops > 0:
+            offset = int(nodes_b[0].item())
+            in_graph = (batch[edge_index[0]] == b) & (batch[edge_index[1]] == b)
+            reach = _local_reach(edge_index[:, in_graph] - offset, n_b, n_hops)
+            # ... but its neighbours within n_hops (the diagonal of the reach is left to the mask: blocked by default)
+            near = reach[kept][:, kept].to(mask.device)
+            near.fill_diagonal_(False)
+            closed[b, lo:max_seq_len, lo:max_seq_len] = ~near
+    out = mask.reshape(num_batch, num_heads, width, width) | closed[:, None]
+    # a cell row with no key left attends to itself
+    empty = out.all(dim=-1) & cell_rows[:, None, :]  # [B, H, W]
+    if bool(empty.any()):
+        diag = torch.arange(width, device=mask.device)
+        rows = out[:, :, diag, diag]
+        out[:, :, diag, diag] = rows & ~empty
+    return out.reshape(mask.shape)
+
+
 def attn_mask_diagonal(batch: torch.Tensor, index_nodes: list, num_heads: int, device: torch.device) -> torch.Tensor:
     """Block self-attention only: the weakest mask, and the default.
 

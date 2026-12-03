@@ -28,6 +28,7 @@ from interscale.tl import (
     create_transformer_attention_mask_from_edges,
     pad_batch,
     pad_like,
+    restrict_to_neighbourhood,
 )
 
 
@@ -104,6 +105,9 @@ class TransformerNodeEncoderHook(GlobalModule):
         if local_mask_hops < 0:
             raise ValueError(f"local_mask_hops must be >= 0, got {local_mask_hops}.")
         self.local_mask_hops = local_mask_hops
+        # `evaluation.context_split` (None: off, every pass as trained): every cell query reads only the cells within this
+        # many hops of it on the batch's graph (0: none), CLS closed as their key (`tl.masking.restrict_to_neighbourhood`).
+        self.context_hops = None
         if long_range_attention and local_mask_hops == 0:
             warnings.warn(
                 "long_range_attention is on, but the local component mixes no neighbours into the "
@@ -374,6 +378,22 @@ class TransformerNodeEncoderHook(GlobalModule):
             # Boolean throughout: True is blocked. Keeping it out of float space is what stops the
             # 0 * -inf that an "inverse adjacency" built by arithmetic would produce.
             attention_mask = attention_mask.to(dtype=torch.bool)
+
+        if self.context_hops is not None:
+            # The evaluation's restricted context (evaluation.context_split): dense self-attention only.
+            if isinstance(attention_mask, StructuredMask) or self.attention_kind == "readout" or self.context_only != "none":
+                raise ValueError(
+                    "context_hops (evaluation.context_split) needs the dense self-attention mask: not with "
+                    f"attention.kind {self.attention_kind!r}, context_only {self.context_only!r} or the hierarchy."
+                )
+            attention_mask = restrict_to_neighbourhood(
+                attention_mask,
+                batched_data.edge_index,
+                batched_data.batch,
+                index_nodes,
+                self.n_heads,
+                n_hops=int(self.context_hops),
+            )
 
         if self.attention_kind == "readout":
             attention_mask = self._readout_mask(attention_mask, batched_data, index_nodes, src_padding_mask, eval_step)
