@@ -4,22 +4,22 @@
 
 | item | status | where |
 |---|---|---|
-| A1 frozen attention | BUILT + tested; cluster job `and_eval` written, not run | `attribution.AttentionTape`, `pairwise_interactions(freeze_attention=)`; tests/test_attention_tape.py; attr_common `AND_FROZEN` |
-| A2 AND-capable arms, stronger AND | BUILT; jobs `and_mlp`, `and_strong` written, not run | make_and_synth_yaml.py variants; `make_synth_spot(and_rate=, and_high=)` (CLI `--and-rate`, `--and-high`) |
-| A3 paired R5 - R6 | BUILT; read today from 11-27 tables (unpaired): 0.000 +- 0.005 in every run | attr_common table `and_receivers`; attr_read.py rule v2 |
+| A1 frozen attention | BUILT + tested; RUN + read 2026-11-29: frozen attention takes the AND floor to 0.000 (ir2_rate) / 0.020 (ref) = softmax re-weighting | `attribution.AttentionTape`, `pairwise_interactions(freeze_attention=)`; tests/test_attention_tape.py; attr_common `AND_FROZEN` |
+| A2 AND-capable arms, stronger AND | BUILT; RUN + read 2026-11-29: default rate no arm learns the AND (MLP heads neither); strong AND learned by ref x2, ref_mlp s42 | make_and_synth_yaml.py variants; `make_synth_spot(and_rate=, and_high=)` (CLI `--and-rate`, `--and-high`) |
+| A3 paired R5 - R6 | BUILT; 2026-11-29: learned runs R5 - R6 = 0.109 / 0.062 / 0.319, right sign, CI > 0; rule v2 (every seed) NOT passed (2 of 4) | attr_common table `and_receivers`; attr_read.py rule v2 |
 | A4 closed-form control | BUILT as tests (linear heads 0, bilinear head exact) | tests/test_attention_tape.py |
 | B5 seed stability | BUILT + read locally (synth 0.86, CosMx 0.76, legnini 0.48 fails) | allmap_checks.py |
 | B6 outliers / edges | BUILT + read locally (ir_c heavy tail; legnini top senders not at the edge) | allmap_checks.py |
-| B7 references | BUILT; job `allmap_synth_refs` written, not run (old maps carry one reference) | allmap_checks.py; attr_common keeps `out_<ref>` / `in_<ref>` |
+| B7 references | BUILT; RUN + read 2026-11-29: references disagree (net 0.36; top 10 % 0.78, bulk 0.21); seeds agree (0.86); border-correlated tail | allmap_checks.py; attr_common keeps `out_<ref>` / `in_<ref>` |
 | B8 type null | BUILT + read locally on CosMx (labels by position) | allmap_checks.py |
 | B9 figure | BUILT (common scale, gaps collapsed); in the map job and the checks | `subtract_fields(normalise="common")`, `allmap_checks.draw_panels` |
 | C10 SHH truth scaffold | BUILT; list extracted from Legnini et al. 2023 (slurm/November/shh_targets.txt, user to confirm) and scored on the 25_11 rankings (notes.md 2026-11-28) | legnini_truth.py; compare_job.sbatch report step (copy the list to MA/shh_targets.txt) |
 | C11 SHH region | BUILT + read locally: the map's block is not at the source | legnini_shh_region.py |
 | C12 semi-synthetic legnini | NOT BUILT (~1 day; user decides after the SHH list) | - |
-| new 1: condition split of the rankings | BUILT 2026-11-28 (legnini Ctrl/SHH, CosMx ND/T1D); not run | gene_rank_common SPLIT_KEY; compare_submit.sh SPLIT=condition; condition_split_read.py |
-| new 2: frozen A6 on CosMx | BUILT 2026-11-28 (typeres routed: tested); not run; pair-draw bug fixed on the way | attr_common A6_FROZEN / PAIRS_ONLY; attr_submit.sh cosmx_frozen |
+| new 1: condition split of the rankings | RUN + read 2026-11-28 night (notes.md); reader NaN-ordering bug fixed | gene_rank_common SPLIT_KEY; compare_submit.sh SPLIT=condition; condition_split_read.py |
+| new 2: frozen A6 on CosMx | BUILT; RUN + read 2026-11-29: typeres 0.081 -> 0.010 frozen (twin 0.004-0.006), ir_c_ktype 0.006 -> 0.000 | attr_common A6_FROZEN / PAIRS_ONLY; attr_submit.sh cosmx_frozen |
 
-Results of the local reads: notes.md, 2026-11-28.
+Results of the local reads: notes.md, 2026-11-28; cluster reads of A1/A2/A3/B7/new 2: notes.md, 2026-11-29.
 
 Nothing here is built; the user asked for ideas to be noted and implementation to continue in the next session. Constraints that shape the list:
 no model runs or heavy jobs locally (cluster only, the user submits); light checks on the saved maps / csv tables are fine; new job files flat in

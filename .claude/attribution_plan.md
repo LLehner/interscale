@@ -771,3 +771,15 @@ Alpha / Beta / Immune / Endothelial draw beyond a within-100-um label null in al
 - `A6_FROZEN` also on the synth path (variant `.../frozen`).
 - `pairwise_interactions` random draws: no cell shared between receivers of one pass, no receiver as a sender (a false interaction otherwise; notes.md
   2026-11-28); given pairs that overlap are refused.
+
+## 2026-11-29: S13 repair and frozen A6 read (and_eval, and_mlp, and_strong, cosmx_frozen, allmap_synth_refs; notes.md 2026-11-29)
+
+- Floor explained: freezing attention zeroes the planted-pair interaction of the additive read-out (0.105 -> 0.000) and leaves 0.020 of ref's
+  0.170. CosMx: typeres 0.081 -> 0.010 frozen (twin 0.004-0.006); ir_c_ktype 0.006 -> 0.000. The "typeres ~4x twin" is attention re-weighting.
+- Positive control: only the stronger AND (`and_strong`) is learned (ref both seeds, ref_mlp s42). Paired R5 - R6 = 0.109 / 0.062 / 0.319 with CI
+  above 0 and a negative signed difference; rule v2 needs every seed -> not passed (ref_s43 below 0.1, ref_mlp_s43 not learned). MLP heads at
+  the default rate learn nothing (ref_mlp flat).
+- Absolute relative interaction is not a non-additivity measure (additive R6 reads 0.17-0.22; a flat model reads 0.37 from tiny singles); only
+  the paired contrast is. Free - frozen is a softmax share only for additive read-outs (ref_mlp frozen R6 rises 0.165 -> 0.399).
+- All-cell map references (synth): disagree beyond the top 10 % (net 0.36 overall, 0.78 top, 0.21 bulk); seeds agree (0.86).
+- Possible next step (not submitted): two more seeds of `and_strong` (ref arm) to settle rule v2.

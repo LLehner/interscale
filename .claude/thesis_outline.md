@@ -448,3 +448,7 @@ Writing from the start in parallel: chapters 1-3 and 4.1-4.5 depend on no slot.
 
 **2026-11-26 note on S13:** state and how to close it (planted-AND control, CosMx read-out twins, NCEM check), plus the all-cell IG map that
 replaces the disc-dominated A3 maps: attribution_plan.md, section "S13 status and the all-cell IG map". To pursue from 2026-11-27.
+
+---
+
+**2026-11-29: superseded.** The working thesis outline is now `/home/lehnerl/Arbeit/master_thesis/thesis_outline.md` (v1-v3 merged, 50 pages, next to the LaTeX files). Read and update that file for thesis writing; this one stays as history.

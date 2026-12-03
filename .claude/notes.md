@@ -3064,3 +3064,544 @@ What doesn't work / a bug found:
   about twice the candidate reach. CosMx A6 (receivers >= 150 um apart, 32-NN within ~35 um) and the AND planted pairs (receivers >= 400 um apart,
   4-neighbour pairs) should be untouched; synth A6 (600 um, 24-NN ~280 um) at most marginally; the AND job's random near pairs (400 um apart, 24-NN
   ~280 um) can overlap, so their 0.013-0.035 is an upper bound. New runs use the fixed draw (and_eval re-reads the AND random pairs with it).
+
+## 2026-11-28 (night) -- 28_11 submissions read: every attr job died at configure (AND_JOBS), and_mlp / and_strong stuck on a dependency; condition split read
+
+Logs: results/logs (local sync); results: results/28_11_results (= MA/28_11_results).
+
+What failed, and why (one cause):
+- **attr_job.py stopped in sweep_common.configure on every task**: `not settings of sweep_common.py: ['AND_JOBS']`. The 2026-11-28 build added the
+  module constant `AND_JOBS` to attr_job.py but not to its `OWN` set; configure refuses unknown upper-case names (SystemExit 1). The message's
+  hint ("sweep_common.py older than the script") is a red herring: the cluster copy is current. Hits every ATTR_JOB, not only the AND ones.
+  - and_eval (array 44079885, 4 tasks), cosmx_frozen (44081639, 4 tasks), allmap_synth_refs (44081388, 2 tasks): each task printed "GPU ok"
+    and exited. Their reports ran (afterany) and wrote empty attr_read.md ("No attr_tables found"); allmap_synth_refs' report also crashed in
+    allmap_checks.py (no allcell_maps folder; caught, "the tables stand").
+  - **and_mlp and and_strong never started training**: the prep job (CPU) made the data (and_strong: synth_spot_and_strong.h5ad written, 99090
+    spots, R5 both = 240 vs 15 none, 2596 test receivers with one S5 + one S6 neighbour; and_mlp reuses synth_spot_and.h5ad, 1060 such
+    receivers; J1 genes identical in both) and passed --check-and-data (which exits before configure), then `INTERSCALE_MODE=list attr_job.py`
+    hit the same SystemExit -> prep exit 1 -> the train arrays (`afterok:prep`) are DependencyNeverSatisfied and their reports (`afterany:array`)
+    wait behind them. These four jobs have to be cancelled (scancel), they will never run.
+- Fixed locally: `OWN = ... | {"AND_JOBS"}` (slurm/November/attr_job.py:197); checked with configure on and_eval / and_mlp / and_strong /
+  cosmx_frozen / allmap_synth_refs (all pass; AND_JOBS was the only unknown name). To do on the cluster: copy attr_job.py to MA/scripts, scancel
+  the held and_mlp / and_strong jobs, resubmit all five (`attr_submit.sh and_eval|and_mlp|and_strong|cosmx_frozen|allmap_synth_refs`; the prep
+  of and_strong skips the data step now that the file exists).
+- Lesson: a constant added to a sweep script needs its OWN entry; the preflight (`--write-runs` on the login node) exits before configure and
+  did not catch it. Proposed, not built: run configure in --write-runs too, so attr_submit.sh fails on the login node.
+
+Condition split (SPLIT=condition compare, 2 seeds + one twin per arm; both finished, ~1 h per CosMx model, seconds on legnini):
+- **Reader bug fixed** (condition_split_read.py): in the pooled difference table, genes unscored in one condition (NaN difference, e.g. OLIG1
+  expressed in 0 % of the Ctrl section) led every "Ctrl over SHH" list (TUBB1, OLIG1, HOPX, CDR1, CALB1, BCL11B, AQP4, AIF1 in every arm, the
+  twins too): `sort_values` puts NaN last and the list was read reversed. Now `.dropna()` before ranking; legnini split.md rewritten locally
+  (cluster version kept as split_cluster_nanbug.md); CosMx had no NaN differences (unchanged). The per-receiver table already dropped NaN.
+- legnini (one test section per condition, so condition = section): SHH - Ctrl differences agree between seeds moderately (responders 0.53 ir_ch,
+  0.70 proto_ch, 0.69 proto_ch_pe; drivers 0.40 / 0.73 / 0.48) and correlate with the twin's difference 0.25-0.54; the twin's difference is
+  larger (sd 0.136 vs 0.045 ir_ch responders). SHH over Ctrl responders: PAX7, DBX1, DBX2 lead (dorsal / intermediate markers); after the fix
+  Ctrl over SHH responders include GLI1 and HHIP (proto_ch, proto_ch_pe, ir_ch), the opposite of the SHH-response direction.
+  Scored locally against slurm/November/shh_targets.txt (list still unconfirmed; scratchpad only, not in the results folder): on the SHH section the
+  **induced class (10 genes) ranks at the top of the drivers**: AUROC 0.95 / 0.97 / 0.89 (proto_ch / proto_ch_pe / ir_ch) vs twins 0.80 / 0.72,
+  AP 0.80 / 0.81 / 0.60 vs 0.36 / 0.32, p 0.0005; on the Ctrl section 0.64-0.71 vs 0.40-0.42. Readouts (4 genes) not found (responders 0.45-0.50
+  SHH, the difference 0.25-0.45, below chance); source (1 gene) unreadable. Interpretation: the induced set is the ventral identity code
+  (NKX6.1, OLIG2, NKX2.2, FOXA2), the same domain markers that led the pooled ranking (entry above): "drivers on the SHH section = ventral
+  identity genes" is consistent with SHH patterning but cannot be told from "domain markers vary most within that section". Not a response claim.
+- CosMx (ND 7 test graphs, T1D 12, 1 mm tiles, purity 1): the trained difference T1D - ND is **seed-stable** (ir_ch responders 0.84, drivers
+  0.73; proto_ch 0.63 / 0.42) and **unrelated to the twin's difference** (Spearman trained vs twin: responders -0.00 / -0.01, drivers 0.19 / 0.22),
+  whose spread is 2-4x larger (init noise). So the ir_ch condition difference is learned and reproducible. What it holds: T1D drivers ir_ch
+  HLA-DRB1, HLA-DQB1 (MHC II), SST, EPCAM; ND drivers acinar / ductal (SOX9, KRT8, SPINK1, CUZD1); proto_ch T1D drivers SST, GCG and INS among
+  ND-over-T1D responders: beta-cell loss and the islet shift to alpha / delta cells, i.e. composition (the twin also has HLA-DRB1 / SST in its T1D
+  drivers, INS in its ND drivers). Per receiver, ir_ch Beta T1D over ND: C1QB, C1QA, ITGB2, ITGAX, NFKB1, CXCL8 (macrophage / myeloid genes in
+  beta-cell receivers: insulitis-like, or segmentation spillover from adjacent immune cells; the twin's Beta list differs). Candidate only:
+  spillover not tested, 2 seeds, condition = donor.
+- Timing: CosMx 820-3650 s per model and twin (rank_timing), legnini 4-38 s.
+
+Open: resubmit the five attr jobs; a spillover check for the Beta-receiver myeloid genes (expression of C1QA / ITGB2 in Beta cells by distance to the
+nearest immune cell); legnini needs more than one section per condition before any condition claim; confirm shh_targets.txt, then rerun the reader
+with --targets on the cluster copy.
+
+## 2026-11-29 -- S13 AND control resubmitted (and_eval, and_mlp, and_strong), frozen A6 on CosMx, all-cell map references on synth
+
+Logs: results/logs (local sync); results: results/28_11_results (= MA/28_11_results). All five resubmitted jobs finished (the AND_JOBS fix
+held). Also in the logs: a re-run of `attr_submit.sh cosmx` (array 44090807, writes MA/22_11_results/attr_cosmx, not synced here); every arm
+again stopped at the 4.5 h budget after 3-4 of 6 sections, and task 1 (ir_c_s42) hit the SLURM time limit in its twin (graph 3/6 at 14,146 s).
+
+What worked:
+- **The interaction floor is the softmax re-weighting (and_eval, frozen attention).** On the AND data at the default rate, holding attention at
+  the unperturbed pass takes the planted-pair relative interaction from 0.105 to 0.000 (ir2_rate) and from 0.170 to 0.020 (ref); random pairs
+  0.013 -> 0.000 / 0.033 -> 0.010. So the 11-27 reading "R5 and R6 read equally large" was attention re-weighting, which an additive truth
+  produces too. R5 - R6 paired is 0.000-0.001 in every run (neither learned the AND: index 0.42-0.45 vs truth 1.0).
+- **With the stronger AND the models learn it, and the paired contrast sees it (and_strong).** ref (linear decoder): AND index R5 0.91-0.92 /
+  R6 0.45 (truth 1.01 / 0.48), learned in both seeds; R5 - R6 relative interaction 0.109 [0.102, 0.120] (s42) and 0.062 [0.057, 0.070] (s43),
+  signed difference negative as an AND should be (-0.11 / -0.06), twin 0.001. ref_mlp s42: learned, 0.319 [0.291, 0.346]; ref_mlp s43: R5
+  index 0.74 (> 0.2 off the truth, counted as not learned), contrast -0.005. Every run that learned the AND shows the right sign with a CI
+  excluding 0; the size is seed-dependent.
+- **CosMx frozen A6 (cosmx_frozen, all 6 sections, 263 receivers, 1578 pairs): typeres' ~4x-twin interaction is attention re-weighting.**
+  typeres_s42 0.081 free -> 0.010 frozen (type-mean reference; 0.089 -> 0.010 sampled), i.e. 88 % is the softmax (+ routing); frozen it sits at
+  ~2x its twin's frozen level (0.004-0.006) and below the twin's free level (0.017-0.020). Same in every receiver type (frozen 0.004-0.014).
+  ir_c_ktype x 3 seeds: 0.006-0.007 free, 0.000 frozen (additive by construction, now numerically exact). This was the plan's stated reading
+  ("if typeres' frozen interaction falls to its twin's level, its ~4x reading was attention re-weighting").
+- **All-cell map, synth (allmap_synth_refs, ir2_rate 2 seeds, both references kept):** seed stability good (net rho 0.86, reliability of the
+  mean 0.93; in 0.96, out 0.72); completeness gap 0.005 (graph mean) / 0.022 (sampled); planted AUROC as on 11-27 (out 0.78: short 0.85, mid 0.99,
+  dense 0.59, sparse / directional ~chance; twin 0.53). The B9 panels draw correctly on the common scale (twin blank at 1/100 of the trained p99).
+
+What doesn't work:
+- **S13 rule v2 is formally NOT passed**: it asks every seed to pass; and_strong passes 2 of 4 trained runs (ref_s42 at 0.109 just over the
+  0.1 bar, ref_mlp_s42), ref_s43 is learned but 0.062 < 0.1, ref_mlp_s43 not learned. Default AND rate: no arm learned the AND, the MLP heads
+  included (and_mlp: ir2_rate_mlp index 0.42; ref_mlp predicts a flat ~4.15 / 4.46 for R5 / R6 in every exposure state).
+- **The absolute relative interaction is not readable as non-additivity.** The additive gene R6 reads 0.22 (ref) / 0.17 (ref_mlp) on
+  and_strong, as large as many AND readings; ref_mlp at the default rate reads 0.37-0.39 while its singles are 0.02 (a ratio of tiny numbers).
+  Only the paired contrast against an additive twin gene on the same receivers separates an AND, and real data has no such twin gene. So on
+  CosMx the claim stays: read-out arms additive (exact), typeres' extra interaction = softmax re-weighting; no evidence for or against a
+  non-additive use of the neighbourhood.
+- **Free minus frozen is a clean "softmax share" only for an additive read-out.** In ref_mlp (and_strong) the frozen R6 interaction is larger
+  than the free one (0.165 -> 0.399, s42 frozen R5 - R6 = -0.156): softmax and token-wise parts cancel. Do not read free - frozen as a
+  decomposition for non-additive arms.
+- **The two references still disagree on the synth all-cell map** (graph mean vs 10 sampled draws: out 0.38, in -0.52, net 0.36; twin 0.89 /
+  0.57 / 0.90). They agree on the top 10 % of |net| (0.78) but not on the bulk (0.21; 27 % of cells flip the net sign). Heavy tail: the top 1 %
+  of cells carry ~20 % of |out| (twin 3 %), max / median ~300-980; |out| correlates with distance to the tissue border (rho 0.21-0.46, 14 of 16
+  trained maps flagged). Reading rule: describe only the top of the map (the sender blobs), never the bulk sign, and say which reference.
+
+Thesis consequence (5.2 / S13): the instrument has a working positive control when the model has learned the interaction (right sign in 3 of
+3 learned runs, contrast 0.06-0.32), but the rule fixed beforehand fails on seed consistency; the honest sentence is "detects a learned AND
+through a paired contrast, magnitude seed-dependent", plus the frozen-attention result that the measured interaction on CosMx is attention
+re-weighting. Open: a third / fourth seed of and_strong would settle rule v2 (ref arm only, ~cheap); the attr_cosmx re-run tables are on the
+cluster (22_11_results/attr_cosmx), not read.
+
+## 2026-12-01 -- B5 positional-encoding benchmark (bench_pe): 10 encodings x {transformer-only, dual}, synth_spot, programme masking
+
+Run: job 44138675 (60 array tasks, 20 arms x 3 seeds, 300 epochs, H100) + report 44138676; all finished, no errors in the logs. Results
+`MA/30_11_results/bench_pe/` (local copy `/home/lehnerl/Arbeit/results/bench_pe/`: bench_read.md, results.md, plots/). Bar: ref_own+context
+0.682, oracle 0.995. Untrained twins at ~0 everywhere.
+
+Headline (centred cosine on hidden programmes, mean of 3 seeds, 95 % CI over the 8 test slides):
+
+| encoding | transformer-only | dual (long-range mask on) |
+|---|---|---|
+| none | 0.416 | 0.527 |
+| naive | 0.617 (sd 0.060) | 0.726 (sd 0.054) |
+| sinusoidal | 0.511 (sd 0.041) | 0.586 |
+| LapPE | 0.413 | 0.527 |
+| RWPE | 0.417 | 0.523 |
+| distance profile | 0.779 | 0.845 |
+| spectral | 0.768 | 0.830 |
+| Fourier | 0.785 | 0.846 |
+| RoPE | 0.721 | 0.835 |
+| **per-head window** | **0.948 [0.943, 0.953]** | 0.852 |
+
+What worked:
+- **Transformer-only + per-head distance window wins clearly**: 0.948 (sd 0.001), 11 wins / 13 ties / 0 losses vs the bar (worst programme
+  M9>MC12 -0.05); every other arm on either model has 5-15 losses. Final val loss 0.052 vs 0.21-0.54 for all others. Short 0.990, mid 0.904,
+  long-range 0.758, dense 0.842: best or tied-best in every class. Confirms the 2026-10-25 window result (0.909 then, 100 epochs) at 300 epochs.
+- **Three tiers of encodings, the same on both models**: (1) none / LapPE / RWPE are indistinguishable (0.41-0.42 t, 0.52-0.53 d): the graph
+  PEs add nothing on the lattice (LapPE degenerate on square slides, RWPE nearly constant on a kNN-8 lattice; as predicted in the properties
+  table). (2) node coordinates (naive, sinusoidal) help partly and are seed-unstable (sd 0.04-0.06). (3) pair biases / rotary (distance,
+  spectral, Fourier, RoPE) at 0.72-0.85; they solve the rings (0.89-0.97) and dense sources.
+- **Seeds are tight** for every pair encoding (sd <= 0.014 on the headline); the ranking is not a seed artefact.
+- **Sender recovery follows reconstruction**: IG top-5 short + mid for t_window 0.958 / 1.000 (twin 0.594 / 0.052); sender rank in its
+  receiver's response t_window mid 1.000, short 0.946. Distance-type pair biases (distance / spectral / Fourier / window) are the only
+  transformer-only arms whose IG finds dense senders (0.18-0.33 vs ~0.03).
+- Cost is not an argument on synth_spot: 0.6-2.9 s per epoch, 0.73-1.05 GiB peak for every arm (2,500 tokens).
+
+What doesn't work:
+- **Every transformer-only arm except the window is blind at short range** (cosine_short 0.00-0.02; mid 0.14-0.19). Partly a resolution
+  artefact of the defaults, not a property of the encoding: the distance profile has 16 knots over [0, 6930 um] (one knot per ~460 um, while
+  the 4-neighbourhood is at 100 um); Fourier and RoPE start at 200 um wavelength (aliased on a 100 um lattice, a sum of cosines cannot make
+  one sharp peak). The window starts at a 100 um Gaussian. Say so in the caption, or rerun profile with max_dist ~1000 um (cheap, ~10 min / run).
+- **The dual model gets short range only through the GCN** (d_* short 0.68-0.71 whatever the encoding; long-range mask on). Its local head
+  is flat across encodings (0.495-0.513): the encoding enters the transformer only, as designed. d_window (0.852) is far below t_window
+  (0.948) and barely above d_fourier / d_distance: the window range differs by design (300-3000 um for the dual, mask on; 100-3000 for t),
+  so the comparison is "each model with its own best setting", not the same window.
+- **The dual's IG short-range score is structural**: 0.958 for every dual arm, twin 0.646 (the kNN-8 GCN confines gradients to neighbours).
+  Do not credit the encodings with it. Dual IG mid is 0.35-0.38 for all except RoPE 0.785 (sd 0.373) and window 0.875 (sd 0.217): one
+  seed carries each of these.
+- **Head-mean attention is not a sender readout** in any arm except the window, and there mostly the prior: t_window attention top-5 short
+  0.906 vs twin 0.802. All other arms ~0 at short / mid.
+- **Directional programmes are unsolved by every encoding** (0.12-0.24), including Fourier and RoPE, which see direction. Sparse sources
+  saturate (0.76-0.84) with little spread, so they do not separate the encodings either.
+- Dual long-range is below transformer-only for every pair encoding (0.54-0.58 vs 0.60-0.76).
+- IG completeness gap 0.11-0.13 for several transformer-only arms (bar 0.1): more integration steps for the final sender figures.
+- The epoch-time column is the last epoch only (noisy, e.g. t_none 0.6 s vs t_lap 1.05 s); use the median over epochs if cost goes in the text.
+
+Verdict for the ladder: WINNER = window stays (make_bench_yaml.py already set), so B6 and B7 run as built. Thesis framing: the encodings fall
+into graph PEs (no help) < node coordinates < pair biases < learned per-head window; the window's lead is mostly short / mid range, where the
+others are resolution-limited at their defaults.
+
+## 2026-12-01 -- B5 (bench_pe) second look: why transformer-only + window beats the dual; what programme masking can and cannot show
+
+What worked:
+- **The t-vs-d flip is local selection.** Transformer-only was already ahead of the dual at every non-local class for every pair encoding (Fourier:
+  long range 0.618 vs 0.564, dense 0.829 vs 0.702, sparse 0.836 vs 0.800, directional 0.230 vs 0.152); it lost the headline only on short / mid
+  (0.02 / 0.16 vs the GCN's 0.69 / 0.66). The window is the only encoding that lets attention pick single near senders (short 0.990 vs the
+  dual's GCN 0.704; mid 0.904 vs 0.774), so the one deficit closes and the headline flips. The dual cannot use the window the same way: with the
+  long-range mask on its heads start at 300 um, so short / mid still run through a mean-aggregating GCN that cannot select the one sender.
+- **Programme masking is informative where it counts:** senders, sources and receptors stay visible, only receiver / response genes are hidden
+  (synth_spot roles), the test slides are unseen (sources at new positions, so memorised coordinates cannot score; t_none with no position scores
+  0.416 from content), the oracle reaches 0.995 (the hidden genes are determined by visible data), the twins sit at 0.
+
+What doesn't work:
+- **Confound in t vs d:** the arms differ beyond the GCN (transformer-only: centred queries / keys, raw own-cell skip; dual: neither, dual
+  decoder, mask on). pe_followup's dn_ arms remove only the mask; the recipe difference stays untested.
+- **Few-receiver sparse programmes (M12-M18, 20-50 receivers per slide) are not learned by any arm**: within receivers the model equals the
+  own-cell reference in every arm and seed (e.g. t_window 0.840 vs ref_own 0.841; d_window 0.846 vs 0.840). The sparse headline (0.76-0.84,
+  flat across encodings, t_none 0.773) is the visible own receptor ("this spot responds"), not the distance band; IG top-5 and sender rank for
+  sparse are at the twin / blind level. The information is there (oracle 0.996); the signal is small (few receivers, +5 per band, every spot's
+  0 dominates the loss). Many-receiver variants (M19-M21, 200-500 per slide) are learned beyond own by transformer-only pair encodings
+  (t_window 0.80-0.88, t_fourier 0.77-0.85 vs ref_own 0.68) and partly by d_window (0.74-0.82 vs 0.72).
+- **Programme masking uses ground-truth roles to choose the hidden genes** and closes the response-smoothing route; real data can do neither.
+  It ranks architectures by their ability to read senders; it is not the real-data training task and over-states what the same model reads
+  when neighbours' responses are visible (CosMx: ~smoother).
+
+## 2026-12-01 -- B5 follow-up (bench_pe_followup): matched resolution, dual without the long-range mask, transformer-only on PCA / scVI tokens
+
+Run: job 44145918 (48 tasks, 16 arms x 3 seeds, 300 epochs; smoke 44145917, report 44145919), all 48 trained to 300 epochs, no errors.
+PCA (224 visible genes, 64 components, 78.3 % of the variance) and scVI (400 epochs, validation ELBO 437.8) fitted once in the smoke job;
+the three scVI seeds loaded that copy (one embedding for all seeds). Results `MA/30_11_results/bench_pe_followup/` (local
+`/home/lehnerl/Arbeit/results/bench_pe_followup/`), read together with bench_pe. Bar 0.682, oracle 0.995.
+
+| arm | all | short | mid | rings | long range | dense |
+|---|---|---|---|---|---|---|
+| t_window (B5) | 0.948 | 0.990 | 0.904 | 0.963 | 0.758 | 0.842 |
+| t_distance / _fine | 0.779 / 0.779 | 0.019 / 0.018 | 0.157 / 0.151 | 0.968 / 0.969 | 0.627 / 0.622 | 0.774 / 0.767 |
+| t_fourier / _fine | 0.785 / 0.755 | 0.020 / 0.019 | 0.161 / 0.187 | 0.969 / 0.940 | 0.618 / 0.626 | 0.829 / 0.722 |
+| t_rope / _fine | 0.721 / 0.689 | 0.006 / 0.010 | 0.183 / 0.196 | 0.891 / 0.848 | 0.597 / 0.591 | 0.708 / 0.686 |
+| d_window -> dn_window300 -> dn_window | 0.852 -> 0.859 -> 0.929 | 0.704 -> 0.722 -> 0.979 | 0.774 -> 0.861 -> 0.853 | 0.952 -> 0.953 -> 0.955 | 0.581 -> 0.591 -> 0.615 | 0.767 -> 0.746 -> 0.712 |
+| d_fourier -> dn_fourier | 0.846 -> 0.927 | 0.687 -> 0.973 | 0.660 -> 0.825 | 0.964 -> 0.968 | 0.564 -> 0.680 | 0.702 -> 0.716 |
+| d_rope -> dn_rope | 0.835 -> 0.880 | 0.713 -> 0.869 | 0.799 -> 0.686 | 0.930 -> 0.937 | 0.557 -> 0.574 | 0.714 -> 0.707 |
+| tp_window (PCA tokens) | 0.601 (sd 0.028) | 0.559 | 0.230 | 0.656 | 0.646 | 0.621 |
+| ts_window (scVI tokens) | 0.354 (sd 0.001) | 0.027 | 0.180 | 0.335 | 0.671 | 0.668 |
+
+What worked:
+- **Correction of the 2026-12-01 B5 entry: the short-range blindness is NOT a resolution artefact.** Profile with a knot every 100 um, Fourier and
+  RoPE with 16 wavelengths over 100-3000 um stay blind at short range (0.010-0.019) and blind by attention (top-5 short 0.02); Fourier / RoPE
+  lose overall (0.755 / 0.689: rings and dense drop without the long wavelengths). What the window has that they lack is a prior that
+  localises from step 0 (twin attention top-5 short 0.80): a bias starting at zero does not learn to pick one near sender in the transformer-only
+  model. A question of learnability, not of expressiveness.
+- **The dual model's deficit in B5 was mostly the long-range mask.** Off, the dual with the window reaches 0.929 (short 0.979, sd 0.004),
+  0.019 below t_window. The split: the mask alone (d_window -> dn_window300) +0.007 (mid +0.09); the window's start 300 -> 100 um
+  (dn_window300 -> dn_window) +0.070 (short 0.72 -> 0.98). The mask itself costs little; it costs by keeping the window off the near range.
+- **Unmasked, Fourier and RoPE learn short range in the dual model** (dn_fourier 0.927, short 0.973, head-mean attention top-5 short 1.000 vs
+  twin 0.000; dn_rope short 0.869), which they never do in the transformer-only model. The other encodings do not move with the mask (distance,
+  spectral, naive, sinusoidal, LapPE, RWPE within +-0.01 overall). Hypothesis, untested: the GCN smooths the sender's signal over ~2 hops, so
+  a coarse near bias already pays and gets a gradient; with per-cell tokens one sender among ~2,500 keys gives a zero-initialised bias almost none.
+- **Learned tokens are essential**: PCA tokens 0.601, scVI tokens 0.354 (below t_none's 0.416) vs 0.948 learned, same window. Attention still
+  finds the short-range sender (top-5 short: PCA 0.997, scVI 0.906; twins 0.854 / 0.896), but the token does not carry the sender gene:
+  PCA short 0.559, scVI 0.027 (October: the PCA keeps S1 / S2 at R^2 0.18-0.23, scVI at 0.01). Where to look is the window's; what is read
+  there is the token's. Long range and sparse hold (0.65-0.67, 0.84). Same order as 2026-10-25 (0.539 / 0.385 at 100-1000 um, 100 epochs).
+
+What doesn't work:
+- The dual with an unmasked window still trails t_window at long range (0.615 vs 0.758), mid (0.853 vs 0.904) and dense (0.712 vs 0.842);
+  its local head stays at 0.50 whatever the encoding. Recipe differences (centred QK, raw own-cell skip) are still untested.
+- dn_window loses dense against d_window (0.767 -> 0.712) and dn_rope loses mid (0.799 -> 0.686, d_rope mid had sd 0.126: unstable before).
+- dn_none / dn_lap mid drop (0.646 -> 0.512, 0.649 -> 0.416) is one seed each (sd 0.20 / 0.17): noise, not an effect of the mask.
+- IG for tp_window / ts_window skipped by design (fixed tokens).
+
+Thesis consequence: the B5 caveat "resolution of the defaults" is withdrawn; the transformer-only lead rests on (1) learned tokens and (2) a
+localising prior, and the dual's B5 gap was mostly the long-range mask. With the mask off, dual + window is within 0.02; the case for the
+transformer-only model is then simplicity, long range / dense, and the readable distance split, not short-range reconstruction.
+
+## 2026-12-02 -- B7 contrastive benchmark (bench_contrastive): VICReg, context NCE, ring NCE, all three; weights 0.1 / 1; transformer-only and dual, synth_spot, programme masking
+
+Job 44156911 (54/54 runs, 3 seeds, 300 epochs) + report 44156912; results `MA/30_11_results/bench_contrastive/` (local
+`/home/lehnerl/Arbeit/results/bench_contrastive/`); full table in benchmark_plan.md "B7 read". Centred cosine on hidden spots; bar
+ref_own+context 0.682 (programme bar mean 0.685), oracle 0.995. Read the two faults first.
+
+Faults (they decide what the job can say):
+- **Ring NCE was a no-op on the transformer-only model.** The inner radius is derived from the local reach (0 without a GCN); the core
+  excludes the anchor, so it is empty, every anchor is dropped and the term is 0 (`val__ring_nce_kept 0.0`, train loss 0.037 = t_none's).
+  t_ring_nce w0.1 and w1 agree to three decimals in every metric; they differ from t_none only by the projector drawn at build time. `t_all`
+  is in effect VICReg + context NCE. Untested: ring NCE on the transformer-only model with an explicit inner radius.
+- **The dual arms are the MASKED dual** (long-range mask on, window 300-3000 um), not the planned unmasked one: the cluster's
+  make_bench_yaml.py predated the 2026-12-01 change (run table `lrm on`, prefixes `g300-3000 ... lrm`; d_none 0.845 / short 0.695 =
+  B5's d_window 0.852 / 0.704).
+
+What worked:
+- **No term is needed: t_none (= t_window) stays the final transformer-only model**, 0.948 (sd 0.003), 11 W / 13 T / 0 L, mean 0.790.
+- Context NCE at 0.1 on the transformer-only model ties (0.946, 11 / 13 / 0, mean 0.792); dense 0.878 vs 0.841 and IG dense 0.236 vs 0.171
+  lean its way but the seed sd (0.03) and the slide CIs overlap. Not a gain to claim.
+- On the masked dual, the NCE terms at 0.1 steady the mid range: ring NCE 0.854 (mid 0.829 vs 0.658, long range 0.613 vs 0.543, IG top-5
+  mid 0.997 vs 0.580 with d_none's seed sd 0.36), 9 / 8 / 7 vs 6 / 11 / 7, programme mean 0.699 vs 0.663 (above the bar 0.685); context NCE
+  mid 0.717, IG mid 0.972. Still 0.09 below t_none; and the unmasked dual (dn_window, 0.929) was not in this job.
+- Every short-range result holds under every term at 0.1 (IG top-5 short 0.958 everywhere except vicreg w1 / all w1).
+
+What doesn't work:
+- **VICReg hurts at either weight, on both models**: it erases the mid range (t: 0.903 -> 0.238 / 0.243; d: 0.658 -> 0.291 / 0.130) and
+  dense (0.841 -> 0.678); M11 > MC14/MC15 becomes the worst programme (-0.68). At weight 1 the dual's short range goes too (0.018).
+  IG top-5 mid 0.40 / 0.06. Why is untested (a guess: its variance / covariance terms spread the embedding over directions the
+  decoder does not need).
+- Context NCE at 1 also loses the mid range (t 0.431 with sd 0.20: seed-dependent; d 0.604) and dense.
+- `all` at 1 is the worst arm (t 0.646, short 0.164; d 0.460): the sum of the VICReg and context-NCE damage.
+- No term moves the sparse (0.839 everywhere on t) or directional (0.23-0.24) programmes; attention top-5 of sparse / dense / directional
+  senders stays at chance for every arm.
+- Cost: VICReg needs a second pass (peak memory 1.04 -> 1.83 GiB). Epoch times are the last epoch only and noisy (t_context_nce w1
+  1.04 s, below t_none's 1.35 s), so no time claim beyond memory.
+
+Thesis consequence: the contrastive terms, built in September for the dual model, do not improve the transformer-only model under programme
+masking; VICReg actively destroys mid-range reading. The ladder (PE -> attention -> loss) keeps t_window without auxiliary terms. On the
+masked dual, NCE at 0.1 gives a mid-range gain worth one sentence. Before writing "ring NCE does not help the transformer-only model":
+it was never active there (say so, or rerun with an inner radius).
+
+## 2026-12-02 -- Correction: the bench's programme classes put S3/S4>R3/R4 under long range (B5, B5 follow-up, B7)
+
+`bench_common.programme_classes` looked a programme up by its exact name among the planted pairs; S3/S4>R3/R4's pairs are named S3>R3/R4 and
+S4>R3/R4, so it fell to `long_range`, although it is a 4-neighbourhood programme (short). Every `cosine_long_range` and `cosine_short` in
+bench_read.md / results of bench_pe, bench_pe_followup and bench_contrastive (30_11) is affected; overall, mid, rings, dense, sparse and
+directional are not (recomputed: identical to 1e-16). Fixed 2026-12-02: bench_common matches on the responses; bench_read corrects runs
+already evaluated (`CLASS_FIX`), so the queued B6 / B7 reruns read right if the new bench_read is on the cluster before their report.
+
+What changes (corrected, B5 / follow-up):
+- Long range: t_window 0.758 -> **0.719**; t_distance 0.627 -> 0.729, t_Fourier 0.618 -> 0.718, t_spectral 0.617 -> 0.717, t_Fourier_fine
+  0.728: **the pair encodings tie the window at long range**; "window best or tied-best in every class" (B5 entry) no longer holds there.
+  Dual: d_window 0.581 -> 0.575, dn_window 0.615 -> 0.558, dn_Fourier 0.680 -> 0.636. Transformer-only vs dual at long range: 0.719 vs
+  0.558 (was 0.758 vs 0.615): still ahead, by more.
+- Short: barely moves (S3/S4 behaves like S1 / S2): t_window 0.990 -> 0.989, other t arms 0.006-0.019; dual 0.65-0.68 (mask on), dn_window
+  0.973, dn_Fourier 0.962.
+- B7 (30_11) long-range / short columns carry the same error; read them from the rerun (02_12) instead.
+
+## 2026-12-02 (evening) -- B6 attention mechanisms, B7 rerun (transformer-only), B5 combinations (pe_combo), B5 matched dual (pe_matched), B5 report reruns
+
+All jobs finished; no traceback in any log (only wandb / docrep warnings). B6 `MA/02_12_results/bench_attention` (21/21 + smoke + report),
+B7 `MA/02_12_results/bench_contrastive` (transformer-only tasks 0-26, 27/27; dual tasks cancelled by the user), pe_combo (one sequential job,
+9 runs), pe_matched (60/60), B5 and B5 follow-up report reruns (class fix applied: t_window long range 0.719, short 0.989 = the thesis
+figures). Synth_spot, programme masking, 300 epochs, 3 seeds; centred cosine on hidden spots; bar ref_own+context 0.682 (programme bar
+mean 0.685); oracle 0.995. Tables in benchmark_plan.md "Read 2026-12-02 evening".
+
+What worked:
+- **Window + Fourier beats the window alone** (pe_combo): t_window_fourier 0.965 [0.963, 0.967] vs t_window 0.948 [0.943, 0.953], seed sd
+  0.002; mid 0.952 vs 0.904, dense 0.942 vs 0.842, rings 0.977 vs 0.963, long range 0.734 vs 0.719; short, sparse, directional equal.
+  Programmes 11 / 13 / 0, mean 0.809 vs 0.790; sender rank dense 0.875 vs 0.809; IG top-5 dense 0.359 vs 0.178. Same cost (1.58 s / epoch,
+  1.05 GiB). It passes the plan's adoption rule (beats t_window overall beyond the slide CI, no class loses).
+  Window + RoPE 0.945 and window + coordinates 0.940 tie or lose overall (coordinates: directional 0.261 vs 0.239, dense 0.886, mid 0.879).
+- **Sparse normalisers tie dense overall and read the dense programmes better** (B6): top-k (k 32) 0.949, entmax 0.948, dense 0.947 (CIs
+  overlap); dense class 0.925 / 0.901 vs 0.832 (CIs disjoint for top-k), mid 0.933 / 0.946 vs 0.904, IG top-5 dense 0.389 / 0.449 vs 0.164;
+  programmes 11 / 13 / 0 (mean 0.801) and 11 / 12 / 1 (0.798) vs 11 / 13 / 0 (0.789). Top-k costs ~10 % more per epoch (2.68 vs 2.43 s),
+  entmax 2.4x (5.80 s) and more memory (1.48 vs 1.04 GiB).
+- **Hierarchical (routed, levels 16 / 256) stays close to dense**: 0.929, short 0.987, mid 0.882, long range 0.720, 11 / 13 / 0 (0.776) at
+  a quarter of the memory (0.28 vs 1.04 GiB); loses dense (0.761). Same picture as Stage A (hier_none within 0.01-0.02 of dense).
+- **Ring NCE now acts on the transformer-only model** (`ring_inner_hops: 2`; `ring_nce_kept` 1.0 in all 12 ring tasks). At 0.1 it ties
+  t_none (0.946, 11 / 13 / 0); context NCE at 0.1 ties too (0.943). B7's earlier verdict stands with the corrected classes and an active
+  ring term: no auxiliary term helps t_window.
+- **Matching the dual's transformer to the transformer-only model (center_qk + raw own-cell skip) helps the programmes**: dmn_window
+  programme mean 0.709 -> 0.752, losses 7 -> 2 (8 / 14 / 2; M4>MC4 no longer the worst); dmn_fourier 0.738 -> 0.763, 9 / 15 / 0. Masked
+  (dm_) arms gain likewise (dm_window 0.681 -> 0.717).
+
+What doesn't work:
+- **Linear-cost attention cannot use the window and loses the short range** (B6): Performer (+ Fourier) 0.472, linear (+ coordinates)
+  0.626; short 0.011 / 0.016, mid 0.19 / 0.17; 3 / 14 / 7 and 5 / 13 / 6; IG top-5 short 0. They are 2-3x faster per epoch with 1/4-1/6
+  of the memory, but only because they read nothing local. Exphormer (sparse graph + window) 0.806: keeps short (0.970) but loses mid
+  (0.360, IG mid 0.22) and rings (0.765): its expander edges do not reach the mid-range senders.
+- **The matched dual is not closer overall**: dmn_window 0.911 vs dn_window 0.929 (t_window 0.948); dmn_fourier 0.914 vs 0.927; dm_window
+  0.840 vs d_window 0.852. The gap to the transformer-only model is not the transformer's configuration: with an identical transformer
+  the dual still trails by 0.03-0.04 overall and 0.04 in programme mean (0.752 vs 0.790). Encodings that failed before still fail (none,
+  LapPE, RWPE, sinusoidal 0.51-0.54).
+- B7 at weight 1: ring NCE 0.857 (seeds 0.834 / 0.904 / 0.834; short 0.760 with sd 0.17, mid 0.233), VICReg 0.781, context NCE 0.895,
+  all 0.699; VICReg erases mid at 0.1 too (0.235). Same as the 30_11 read.
+- B6 has no head-mean attention readout for the hierarchical arm (attn_top5 rows absent; IG rows present).
+
+Consequences / open:
+- The ladder's PE winner is now window + Fourier (rule met). The user's 2026-12-02 rule says B6 / B7 rerun with it if better. Cheaper
+  alternative: one job, window + Fourier x {dense, top-k} (3 seeds each; entmax optional, 2.4x slower), since B7 changed nothing and B6's
+  only candidates are dense / top-k / entmax. Then the final model goes to B2 (legnini arm).
+- Thesis: dual rows -> dm_ / dmn_ (pe_style.py MODELS) needs MA/30_11_results/bench_pe_matched copied locally (not yet; read here from the
+  report log); the local bench_pe_followup is the pre-fix copy (long range / short off), copy the rerun too.
+
+## 2026-12-02 (late) -- B5 matched dual (pe_matched) per class, from the copied results; B5 follow-up rerun (class-fixed) checked
+
+Local copies now: results/bench_pe_matched (bench_read 17:49) and results/bench_pe_followup (rerun, 17:56, class-fixed: dn_window long range
+0.558, t_*_fine 0.72-0.73, as in the correction entry). Matched = dual + center_qk + raw own-cell skip; dmn_ mask off (window 100-3000),
+dm_ mask on (300-3000). Config diff dmn_window vs t_window: only the dual decoder and the GCN token input.
+
+What worked:
+- **Matching lifts long range, directional and sparse for every encoding, `none` included** (so it comes from the two matched keys, not
+  from position; most likely the raw own-cell skip, which hands the receiver its own expression; the two keys were not separated):
+  long range dn -> dmn: none 0.484 -> 0.685, window 0.558 -> 0.681, Fourier 0.636 -> 0.727, distance 0.545 -> 0.709; directional
+  0.11-0.20 -> 0.20-0.25; sparse 0.75-0.83 -> 0.81-0.84. These classes now sit at the transformer-only level (t_window 0.719 / 0.239 / 0.839).
+- Programme means rise accordingly (dmn_window 0.709 -> 0.752, 7 -> 2 losses; dmn_Fourier 0.738 -> 0.763, 0 losses).
+- dmn_Fourier seeds 43 / 44: 0.929 / 0.934 (above dn_Fourier 0.927); dense 0.755, mid 0.897, IG top-5 mid 0.979.
+- Short range unchanged where the window gives it (dmn_window 0.964 vs 0.973); the masked dm_ arms stay blind at short range (0.64-0.70)
+  as before: the long-range mask is still the dual's short-range gap.
+
+What doesn't work:
+- **Overall the matched dual is not closer to the transformer-only model**: dmn_window 0.911 [0.905, 0.917] vs dn 0.929, dmn_Fourier 0.914
+  [0.909, 0.919] vs 0.927; t_window 0.948 (t_window_fourier 0.965). dmn_Fourier seed 42 lost the short range (0.878 overall; short sd 0.14).
+- The mid range is seed-noisy in every dual arm (sd 0.04-0.10): window 0.853 -> 0.748, Fourier 0.825 -> 0.897 -- no direction to claim.
+- RoPE loses with matching (dn 0.880 -> dmn 0.776; short 0.853 -> 0.731, rings 0.937 -> 0.829).
+- **Remaining gap dmn_window -> t_window is mid (0.748 vs 0.904), dense (0.714 vs 0.842), rings (0.931 vs 0.963) and long range (0.681 vs
+  0.719)**; short, sparse, directional are closed. With the transformer identical, what is left is the token input (GCN embedding vs a
+  learned embedding of raw expression) and the dual decoder. Fits the follow-up's token result (fixed PCA / scVI tokens 0.601 / 0.354).
+
+Thesis consequence: the transformer-only model's lead over the dual has two parts. (1) Configuration (center_qk + own-cell skip): worth
++0.12 long range, +0.06 directional, +0.03 sparse and +0.04 programme mean to the dual, nothing overall. (2) The token input: mid range and
+dense programmes, -0.04 overall, not removable by matching. The masked dual is additionally blind at short range.
+
+## 2026-12-02 (night) -- B6 final (attention_final): five backends with the final encoding (window + Fourier), synth_spot, programme masking
+
+Job 44191639 (0-14, 15/15 ok) + smoke 44191638 + report 44191640; no traceback (only docrep / wandb warnings). Results local in
+results/bench_attention_final, logs in results/logs. 3 seeds, 300 epochs; centred cosine on hidden spots; bar ref_own+context 0.682
+(programme bar mean 0.685), oracle 0.995; twins -0.006 to -0.007. The `_training.py` path fix (079eb22) works: the checkpoints are now
+inside the results folder (`<run>_.ckpt`, `<run>_model.ckpt`, `<run>_model.pt` per run).
+
+| arm | all | short | mid | rings | long range | dense | directional | sparse | programmes W / T / L (mean) | s / epoch | GiB |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| dense | 0.965 | 0.991 | 0.958 | 0.977 | 0.734 | 0.937 (sd 0.005) | 0.237 | 0.839 | 11 / 13 / 0 (0.809) | 2.62 | 1.05 |
+| top-k (k 32) | 0.965 | 0.991 | 0.958 | 0.979 | 0.732 | 0.920 (sd 0.047) | 0.236 | 0.839 | 11 / 13 / 0 (0.806) | 2.80 | 1.19 |
+| entmax (1.5) | 0.963 | 0.992 | 0.958 | 0.976 | 0.727 | 0.919 (sd 0.065) | 0.235 | 0.839 | 11 / 13 / 0 (0.804) | 6.24 | 1.49 |
+| hierarchical (routed) | 0.940 | 0.989 | 0.933 | 0.956 | 0.724 | 0.777 (sd 0.044) | 0.234 | 0.839 | 11 / 13 / 0 (0.783) | 3.20 | 1.77 |
+| Exphormer | 0.810 | 0.978 | 0.552 (sd 0.116) | 0.763 | 0.696 | 0.703 | 0.219 | 0.836 | 7 / 15 / 2 (0.732) | 2.95 | 0.26 |
+
+Readouts (sender rank in its receiver's response, 0.5 blind; IG / head-mean attention top-5 hit rate):
+dense class rank dense 0.868 / top-k 0.815 / entmax 0.797 / hierarchical 0.628 / Exphormer 0.544; IG top-5 dense 0.412 / 0.380 / 0.394 /
+0.076 / 0.037; IG top-5 mid 1.0 for all but Exphormer (0.271); IG top-5 short 0.958 for all. Head-mean attention top-5 short 0.95 / 0.97 /
+0.85 (Exphormer 1.0), mid 0.41 / 0.42 / 0.55 (seed sd up to 0.24); attention top-5 for sparse / directional / dense at the twin level
+for every backend. Within-receiver programme scores: dense 7 / 8 / 1 (0.784), top-k 0.771, entmax 0.774, hierarchical 0.748, Exphormer
+0.732 (bar 0.747).
+
+What worked:
+- **The dense row reproduces pe_combo's t_window_fourier** (same config, separate job): 0.965 [0.963, 0.967] both; mid 0.958 vs 0.952,
+  dense 0.937 vs 0.942, long range 0.734 both, programmes 11 / 13 / 0 (0.809) both. The final model is reproducible across jobs.
+- **With Fourier the normaliser no longer matters**: dense, top-k and entmax tie in every class (CIs overlap everywhere). B6's advantage of
+  the sparse normalisers on the dense programmes (window alone: 0.832 vs 0.925 / 0.901) is gone, because Fourier lifts dense attention to
+  0.937 (+0.105); top-k and entmax stay where they were (0.920 / 0.919) and are seed-noisy there (sd 0.047 / 0.065 vs 0.005). Reading:
+  the sparse normalisers and the Fourier bias fix the same gap (the dense programmes' senders); with both there is nothing left to gain.
+- Dense attention now has the best dense-class readouts (rank 0.868, IG top-5 0.412; B6 window-alone dense IG 0.164) and is the cheapest
+  and most seed-stable of the three. -> **FINAL_ATTENTION = dense** (already the value in make_bench_yaml.py; no file change needed).
+- Fourier helps the hierarchical arm too: 0.929 -> 0.940, mid 0.882 -> 0.933, dense 0.761 -> 0.777; programmes 11 / 13 / 0 (0.776 -> 0.783).
+
+What doesn't work:
+- **The hierarchical arm lost its memory advantage with Fourier**: 1.77 GiB vs 0.28 GiB in B6 (window alone) and 1.05 GiB for dense; 3.20
+  s / epoch. Likely the Fourier bias is evaluated densely in the routed path (not checked in the code). Its sender-influence step is 3x
+  dense's (172 vs 57 s). Any cost claim for the hierarchy must quote B6 (window alone), not B6f. It still loses the dense programmes
+  (0.777, IG top-5 0.076) and has no head-mean attention readout (attn rows absent, as in B6).
+- **Exphormer still cannot reach the mid-range senders**: mid 0.552 (B6 0.360) with sd 0.116, rings 0.763, IG top-5 mid 0.271; 2
+  programme losses. Its expander edges do not carry the window; Fourier recovers some mid range but not reliably.
+- Entmax still costs 2.4x per epoch (6.24 vs 2.62 s) and 1.4x memory for no gain.
+- No backend reads directional (0.22-0.24) or sparse (0.836-0.839) beyond the others; attention top-5 for these classes is at the twin level
+  (IG too), as in every earlier read.
+- IG completeness gap > 0.1 for hierarchical (0.125) and Exphormer (0.110): their IG maps need more integration steps if used.
+
+Consequences:
+- B7 final (`contrastive_final`) can be submitted as built: t arms on dense + window + Fourier (ring inner 2), dmn_ arms = matched dual,
+  mask off. Cluster make_bench_yaml.py is unchanged since attention_final (local mtime 18:32, before the submission).
+- Thesis B6 table: B6f rows for dense / top-k / entmax / hierarchical / Exphormer; Performer / linear from 02_12 bench_attention (they cannot
+  carry the window). Text: with the final encoding the attention normaliser is irrelevant on synth_spot; the sparse normalisers only
+  compensate for a weaker positional encoding. Memory for the hierarchy from B6 (window alone), with a footnote on Fourier.
+
+## 2026-12-03 -- B7 final (contrastive_final): VICReg, context NCE, ring NCE, all three at weights 0.1 / 1, on the final transformer-only model (window + Fourier, dense) and the matched dual (dmn_, mask off), synth_spot, programme masking
+
+Job 44199799 (0-53, 54/54 ok, 300 epochs each) + smoke 44199798 (18/18 ok) + report 44199800; no traceback (only docrep / wandb
+warnings). Results local in results/bench_contrastive_final, logs in results/logs. 3 seeds; centred cosine on hidden spots; bar
+ref_own+context 0.682 (programme bar mean 0.685), oracle 0.983 (programme oracle mean); twins t -0.006, dmn -0.011. Ring NCE active on t
+(train loss 0.068 vs t_none 0.031; ring inner 2). Table in benchmark_plan.md "Read 2026-12-03 (B7 final)".
+
+What worked:
+- **Both baselines reproduce across jobs**: t_none 0.965 [0.963, 0.967] = B6f dense = pe_combo t_window_fourier, identical in every class
+  (short 0.991, mid 0.958, rings 0.977, long range 0.734, dense 0.937), programmes 11 / 13 / 0 (0.809); dmn_none 0.911 = pe_matched
+  dmn_window, programmes 8 / 14 / 2 (0.752).
+- **No term helps the final transformer-only model: t_none stays the final model.** Context NCE 0.1 0.962 and ring NCE 0.1 0.962 tie
+  (CIs overlap), 11 / 13 / 0 (0.805 / 0.804); they cost a little in the dense class readouts (IG top-5 dense 0.412 -> 0.331 / 0.303,
+  ring's sender rank dense 0.868 -> 0.834). The verdict of the 30_11 and 02_12 B7 reads holds with the final encoding and an active ring term.
+- **On the matched dual the NCE terms at 0.1 steady the mid range again** (as on the masked dual in 30_11): mid 0.748 (seed sd 0.089) ->
+  context 0.816 / ring 0.824, IG top-5 mid 0.812 (sd 0.171) -> 0.934 / 0.903, long range 0.681 -> 0.703 / 0.692, programme losses 2 -> 1
+  (means 0.760 / 0.757), within-receiver ring 0.771 vs 0.745 (worst M9>MC12 -0.12 vs -0.53). Overall unchanged (0.907 / 0.909 vs 0.911).
+  Still 0.055 below t_none: the dual's gap is not a missing auxiliary term.
+
+What doesn't work:
+- **VICReg erases the mid range and the dense programmes on the transformer-only model even at 0.1**: mid 0.958 -> 0.230, dense 0.937 ->
+  0.678, IG top-5 mid 1.0 -> 0.12, sender rank dense 0.868 -> 0.531; overall 0.912, programmes 8 / 15 / 1 (M11>MC14/MC15 -0.69). Same on
+  the dual, milder at 0.1 (mid 0.630); at weight 1 the dual's short range goes (0.383). Peak memory 1.05 -> 1.86 GiB, ~1.7x per epoch.
+- **Weight 1 hurts every term**: t ring NCE 0.838 (short 0.615, seed sd 0.18; head-mean attention top-5 short 0.18; mid 0.238), t context
+  NCE 0.909 (mid 0.581, sd 0.29), t all 0.659 (short 0.022: the short range is gone; IG top-5 short 0.056); dual context / ring at 1 lose
+  short (0.672 / 0.686) and all at 1 is the worst arm (0.526).
+- No term moves sparse (0.835-0.839) or directional (0.226-0.240) programmes; head-mean attention top-5 for sparse / dense / directional
+  senders at the twin level in every arm, as in every earlier read.
+
+Consequences:
+- The ladder (PE -> attention -> loss) is closed on synth_spot: **final model = transformer-only, per-head window + Fourier PE, dense
+  attention, no auxiliary term** (t_none here = B6f dense). Thesis B7 table: B7f rows (t + dmn); text: contrastive terms do not help the
+  final model; VICReg destroys mid-range reading; on the dual NCE at 0.1 only steadies the mid range.
+- Next: B2, the final model's legnini arm (window + Fourier, dense, windows scaled to ~11 um cells).
+
+## 2026-12-03 -- B2 final (legnini_final): run check and first read: final transformer-only (t) vs matched dual (dmn) vs original dual (orig), channel masks (_ch) and the SHH set (_id), 3 seeds
+
+Jobs: smoke 44231068, array 44231069 (0-17, 18/18 done, every run 300 epochs, "max_epochs reached"), report 44231070 (merge ok). No
+traceback; stderr holds only docrep / wandb warnings. Results local in results/03_12_results/legnini_final, logs in results/logs.
+Export: 21 npz (18 runs + 3 twins), every pass coverage 1.0; legnini_final.h5ad 630 MiB, 43,114 cells x 88 genes, 142 obsm (no NaN, no
+constant matrix; t 32-d global only, dmn 32-d global + local, orig 16-d), 10 pred layers, obs shh_source (430 cells, slide1_A2-2 none:
+its 1,691 cells have dist_to_shh_um NaN, by design). The file has no X (the source file's state; layers raw / log1p_norm are there).
+Evaluation: the 16-gene SHH set hidden in discs (3,755 hidden spots); bar = ref_own+context 0.758.
+
+What worked:
+- **Everything ran as built**, smoke gate, array, twins, export, merge.
+- **_id (SHH set hidden in every cell, in-distribution):** t 0.789 (sd 0.006) = dmn global 0.787 > orig global 0.763 > bar 0.758;
+  t and dmn 1 win / 2 ties / 0 losses vs the bar (induced +0.05), orig 0 / 3 / 0. Raw SCE t 0.098 / dmn 0.103 / orig 0.099 vs bar 0.104.
+- **Untrained twins sit at 0** (-0.004 / -0.06 / -0.04), so the _ch scores are learned.
+- Attribution: own-cell (raw skip) share 0.29 (t_ch) / 0.26 (dmn_ch) / 0.13 (t_id) / 0.11 (dmn_id); the rest is context.
+
+What doesn't work:
+- **_ch arms read on the SHH set lose to every reference**, including ref_own (0.690): t_ch 0.580 (sd 0.018), dmn_ch global 0.611 / local
+  0.554, orig_ch 0.327 / 0.169 (seed sd ~0.05, val r2 -0.10; MSE, uncentred); 0 wins / 3 losses each. The references are ridges fitted on
+  exactly this 16-gene set; the _ch models are generalists over random 20 % channels. On legnini the matched dual beats t by 0.03 here.
+- **The _id arms' held-out prediction layers (pred_t_id_global, pred_dmn_id_*, pred_orig_id_*) are not usable**: those arms trained only
+  the 16 SHH decoder rows, so for the other 72 genes the gene-fold predictions are untrained (mean ~0, median per-gene r 0.00, centred
+  cosine ~0.0), and for the SHH genes the folds show SHH genes the arms never saw (mean 0.55-0.66 vs truth 1.52). The _ch layers are fine
+  (non-SHH median gene r 0.44 t / 0.44 dmn / 0.20 orig). For the _id arms use obsm pred_shh_<run>_<head> (t_id_s42 centred cosine 0.74).
+  Export bug (mine): the merge should skip folds for _id arms.
+- The "own" pass embeddings are out of distribution for every arm (as documented in uns).
+
+Consequences:
+- Thesis B2 headline: on the SHH task the final model ties the matched dual and beats the original dual and the bar; under channel masks
+  no model reaches a set-specific ridge on legnini.
+- Tell the user to ignore / drop the four _id pred layers; fix legnini_export.merge before phase 2.
+
+## 2026-12-03 (evening) -- B2 phase 2: local / global split for the transformer-only model on legnini; the decoder route (M5 component scales) read, the permutation route built
+
+The user: the local / global split on legnini is essential (trivial with the dual; for transformer-only we discussed several routes: V1 exact
+decomposition = read-out models only; V2-V4 permutation by distance / ladder + Moran (any model; split_legnini 2026-11-26 on ir_ch agreed with
+Moran); M5 component scales of one prediction (gene_ranking_literature.md); M6 / H-gamma scale-blocked embedding (needs retraining)).
+
+Built: legnini_final.py `LEGNINI_STEP=split` (split_common on t_ch / dmn_ch / orig_ch x 3 seeds + twins, split_legnini's settings, evaluation only,
+-> MA/03_12_results/legnini_split; the duals also get their head split), legnini_job.sbatch STEP=split (+ split_read.py), legnini_submit.sh `split`,
+split_read.py (December copy) compares t_ch with every dual arm (rankrank_<arm>.png); reader re-checked on the 25_11 split_legnini (identical
+tables); configure checked for both steps. legnini_decoder_split.py (M5 from the export's gene-fold predictions, numpy only) run locally ->
+results/03_12_results/legnini_decoder_split. Export fix: the merge writes no pred layer for _id arms.
+
+What worked:
+- Reach 49.8 um (2 hops of the 200 px graph on the 2 test sections) = the 2026-11-26 split's: geometry consistent.
+- M5 gives the per-gene ORDER of the data: Spearman of the per-gene global share with the truth's 0.61-0.64 (t), 0.61-0.72 (dmn heads), twins
+  -0.16 / 0.05 / -0.14.
+
+What doesn't work:
+- **M5 does not split local from global on legnini**: every prediction is mostly "global" because a component wider than 50 um counts as
+  global and predictions are smoother than the data: truth 0.51 global / 0.13 local / 0.36 beyond 20 components; t 0.86 / 0.12; dmn
+  transformer head 0.87-0.95, GCN head 0.97-0.98; untrained twins already 0.80 (t) / 0.83 (dmn) / 0.90 (orig).
+- **The dual's head split is not a scale split**: dmn's GCN head is more "global" (0.97) than its transformer head (0.95), all seeds.
+- orig is seed-unstable (one component carries 78 % of its prediction; s43 transformer head 0.21 global, s44 GCN head 0.35, others ~0.95).
+
+Consequences:
+- The split for t on legnini comes from V2 (permutation beyond r, near = drop(0) - drop(r)) and its profiles (V3) / ladder (V4) against Moran;
+  the user submits `bash slurm/legnini_submit.sh split` (copy legnini_final.py, legnini_export.py, split_read.py -> MA/scripts; legnini_job.sbatch,
+  legnini_submit.sh -> MA/slurm).
+- M5 only as a gene-order statement (models keep the data's scale order), not as shares.
+- If V2 on t is noisy or uninformative too, the remaining route is architectural (M6 / H-gamma: heads of narrow vs wide windows into separate
+  blocks + additive decoder; retrain), or the read-out model ir_ch with its exact V1.
+
+## 2026-12-03 (late) -- B2 phase 2: InterScale's gene ranking for the transformer-only model by restricted context (built, not run)
+
+The user: the dual splits by module, the transformer-only model needs "something similar"; look at InterScale's gene ranking.
+InterScale (5f87a57) ranks genes by the R² of the local (GCN) and global (transformer) head (`calculate_gene_ranks`: `rankdata`,
+Rank Difference = Local Rank - Global Rank) and reads standardised decoder loadings (`gene_loadings`, S = W sd(z) / sd(x)).
+Sign: with `rankdata` rank 1 = worst predicted, so a NEGATIVE difference = the local head is worse = the gene gains from the slide;
+upstream labels that end "local-driven" (sign issue, to state in the thesis if the upstream reading is quoted).
+
+Built (fork, uncommitted on main): `restrict_to_neighbourhood` (tl/masking.py: a cell keys only its `n_hops` neighbours per layer on the
+dataset's radius graph, CLS closed as a key, an empty row falls back to self), `TransformerNodeEncoderHook.context_hops` (None = off,
+nothing changes; refused with StructuredMask / read-out / context_only), a fixed-mean option for `center_tokens` (`center_mean`,
+`record_center`), evaluation/context_split.py: three passes of the same t weights -- `local` (1 hop per layer x 2 layers = the dual GCN's
+2-hop field), `full` (as trained), `own` (hops 0) -- with q/k centred on the training sections' mean per layer (the slide mean would
+bring the slide back: tested), exact parts own / near = local - own / far = full - local through the linear decoder (the raw skip cancels),
+InterScale's rank table on local vs full, part variance shares, standardised loadings; the duals give their two heads. Tests: 9
+(tests/test_context_split.py; locality bit for bit at 2 hops with the fixed centre, leak with the slide mean, own pass blind, parts sum,
+shares sum to 1, RNG untouched, dual heads, rank table = InterScale's); attention centring / correctness tests still pass (53).
+Cluster: slurm/December/context_split_common.py (hook, -> legnini_split/context_split/<run>/{ranks.csv, passes.npz}), run inside the split
+job after split_common; context_split_read.py -> context_split.md + plots/context_ranks.png, context_parts.png (checked on toy outputs).
+
+To read against: the untrained twin (geometry), dmn / orig rank differences (does t's split agree with the dual's module split?), Moran
+locality and V2's far share (split_read.py). Caveat: the restricted passes are out of distribution (softmax over a handful of keys); a gene
+whose local R² collapses for t but not for the twin is the reading, not the absolute local R².

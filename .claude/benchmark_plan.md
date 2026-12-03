@@ -22,8 +22,11 @@ submitted by 12-02, read by 12-04, results text and figures 12-04 to 12-07. vann
 | B4 framing in the text | planned (outline) | 2026-11-30 |
 | B5 positional encodings (10 arms x dual / transformer-only) | **run + read** (job 44138675, 60/60 ok): t_window 0.948, 11 W / 0 L vs bar; WINNER = window confirmed; read in notes.md 2026-12-01 | 2026-12-01 |
 | B5 follow-up (`pe_followup`: matched resolution + dual without long-range mask + transformer-only on PCA / scVI tokens) | **run + read** (job 44145918, 48/48 ok): resolution no gain; dual + unmasked window 0.929 (t_window 0.948); PCA 0.601 / scVI 0.354 tokens; notes.md 2026-12-01 | 2026-12-01 |
-| B6 attention mechanisms (dense / sparse / linear) | **to resubmit into `MA/02_12_results/bench_attention` (user, 2026-12-02)**; first submission died in the smoke, FIXED 2026-12-02 (job 44156876: `hierarchical` had no coarse level; `linear` + Fourier refused next; `--check` skipped `_validate`; see "B6 fix"). Arms now: hierarchical = Stage A levels [16, 256] + CosMx hier_none routing; linear with the naive node encoding; all 7 pass `_validate`. Earlier state (2026-12-01): quality part built, 7 arms "validated" (by apply_sweep_config only); the cost-scaling script not built | 2026-12-02 |
-| B7 contrastive losses, all of them again | **full rerun built 2026-12-02, to submit into `MA/02_12_results/bench_contrastive`**: dual arms unmasked + window 100 um (the user: the better option of B5's follow-up), transformer-only ring NCE with `ring_inner_hops: 2` (fork guard added). First run (30_11_results) **run + read 2026-12-02** (job 44156911, 54/54 ok; notes.md 2026-12-02): no term helps the transformer-only model; ring NCE was a NO-OP on it (inner radius 0 -> empty core); the dual arms ran the OLD config (mask on, window 300 um: the cluster's make_bench_yaml.py predated the 12-01 change). Earlier state: built, dual arms switched to `dual_unmasked` locally 2026-12-01 | 2026-12-02 |
+| B6 attention mechanisms (dense / sparse / linear) | **run + read 2026-12-02 evening** (02_12_results, 21/21 ok): top-k 0.949 / entmax 0.948 / dense 0.947 tie overall, sparse normalisers read dense programmes better (0.925 / 0.901 vs 0.832); hierarchical 0.929; Exphormer 0.806; Performer 0.472, linear 0.626 (no window, short lost); see "Read 2026-12-02 evening". Before: **to resubmit into `MA/02_12_results/bench_attention` (user, 2026-12-02)**; first submission died in the smoke, FIXED 2026-12-02 (job 44156876: `hierarchical` had no coarse level; `linear` + Fourier refused next; `--check` skipped `_validate`; see "B6 fix"). Arms now: hierarchical = Stage A levels [16, 256] + CosMx hier_none routing; linear with the naive node encoding; all 7 pass `_validate`. Earlier state (2026-12-01): quality part built, 7 arms "validated" (by apply_sweep_config only); the cost-scaling script not built | 2026-12-02 |
+| B7 contrastive losses, all of them again | **02_12 rerun (transformer-only, 27/27 ok) read 2026-12-02 evening**: ring NCE active (kept 1.0), no term helps t_window (best ties: ring 0.1 0.946, context NCE 0.1 0.943 vs 0.948); dual tasks cancelled, dual rows open. Before: **full rerun built 2026-12-02, to submit into `MA/02_12_results/bench_contrastive`**: dual arms unmasked + window 100 um (the user: the better option of B5's follow-up), transformer-only ring NCE with `ring_inner_hops: 2` (fork guard added). First run (30_11_results) **run + read 2026-12-02** (job 44156911, 54/54 ok; notes.md 2026-12-02): no term helps the transformer-only model; ring NCE was a NO-OP on it (inner radius 0 -> empty core); the dual arms ran the OLD config (mask on, window 300 um: the cluster's make_bench_yaml.py predated the 12-01 change). Earlier state: built, dual arms switched to `dual_unmasked` locally 2026-12-01 | 2026-12-02 |
+| B5 combinations (`pe_combo`: window + Fourier / RoPE / coordinates, transformer-only) | **run + read 2026-12-02 evening** (job 44176277, 9/9 ok): t_window_fourier 0.965 [0.963, 0.967] beats t_window 0.948 beyond the slide CI, no class loses: adoption rule MET; RoPE 0.945, coordinates 0.940 | 2026-12-02 |
+| B5 matched (`pe_matched`: dual with center_qk + raw own-cell skip, mask on `dm_` / off `dmn_`) | **run + read 2026-12-02 evening** (job 44176629, 60/60 ok; read from the report log, results folder not copied locally): dmn_window 0.911 (dn 0.929), programmes 0.752 (dn 0.709), 8 / 14 / 2; still below t_window 0.948 / 0.790 | 2026-12-02 |
+| B6 / B7 final (`attention_final`, `contrastive_final`: final encoding window + Fourier; B7 with the matched dual dmn_) | **B6f run + read 2026-12-02 night** (job 44191639, 15/15 ok): dense 0.965 = top-k 0.965 = entmax 0.963 (tie in every class; dense most seed-stable on the dense class, 0.937 sd 0.005, best dense readouts), hierarchical 0.940 (memory 1.77 GiB with Fourier), Exphormer 0.810; FINAL_ATTENTION = dense (unchanged). **B7f built, not run**: submit as is (18 arms x 3 = 54 runs); see "Read 2026-12-02 night (B6 final)" | 2026-12-02 |
 | B8 flow domains: (a) as built + (b) IG variant, synth then legnini | planned | 2026-11-30 |
 
 ## B1 -- synthetic benchmark (synth_spot): one table, one figure
@@ -424,3 +427,182 @@ with the original model belongs to the final results (B1), not here. Redo B5's d
 - 2026-12-02 (user): the queued B7 rerun's dual tasks were cancelled (`scancel <array>_[27-53]`, d_none_s42 ... d_all_w1_s44); its
   transformer-only tasks (0-26), B6 and the B5 report reruns kept. B7 (02_12) is read for the transformer-only model only; dual rows
   either dropped or rerun matched after `pe_matched` (user's call, open).
+
+## Read 2026-12-02 evening (B6, B7 rerun, pe_combo, pe_matched, B5 report reruns)
+
+Verdicts in notes.md (2026-12-02 evening). All jobs ok (logs in results/logs: B6 44173619 0-20 + smoke 44173618 + report 44173620; B7
+44173648 0-26 + smoke + report; pe_combo 44176277 sequential; pe_matched 44176629 0-59 + smoke + report 44176630; B5 report 44175174,
+follow-up report 44175180). B5 report rerun reproduces the thesis figure numbers (t_window long range 0.719, short 0.989).
+
+B6 (attention backends; all with the window except Performer = Fourier, linear = coordinates):
+
+| arm | all | short | mid | rings | long range | dense | directional | programmes W / T / L (mean) | s / epoch | GiB |
+|---|---|---|---|---|---|---|---|---|---|---|
+| dense | 0.947 | 0.989 | 0.904 | 0.963 | 0.719 | 0.832 | 0.239 | 11 / 13 / 0 (0.789) | 2.43 | 1.04 |
+| top-k (k 32) | 0.949 | 0.989 | 0.933 | 0.955 | 0.725 | 0.925 | 0.236 | 11 / 13 / 0 (0.801) | 2.68 | 1.18 |
+| entmax (1.5) | 0.948 | 0.991 | 0.946 | 0.957 | 0.718 | 0.901 | 0.235 | 11 / 12 / 1 (0.798) | 5.80 | 1.48 |
+| hierarchical (routed) | 0.929 | 0.987 | 0.882 | 0.946 | 0.720 | 0.761 | 0.231 | 11 / 13 / 0 (0.776) | 2.80 | 0.28 |
+| Exphormer | 0.806 | 0.970 | 0.360 | 0.765 | 0.687 | 0.706 | 0.225 | 7 / 15 / 2 (0.722) | 3.12 | 0.25 |
+| Performer | 0.472 | 0.011 | 0.192 | 0.534 | 0.698 | 0.702 | 0.225 | 3 / 14 / 7 (0.575) | 1.10 | 0.29 |
+| linear | 0.626 | 0.016 | 0.174 | 0.766 | 0.698 | 0.698 | 0.246 | 5 / 13 / 6 (0.598) | 1.67 | 0.16 |
+
+IG top-5 dense: dense 0.164, top-k 0.389, entmax 0.449; IG top-5 mid 1.0 for dense / top-k / entmax / hierarchical, Exphormer 0.222.
+Epoch times are the last epoch only (noisy). The cost-scaling part (2.5k -> 100k cells) is still not built.
+
+B7 rerun (transformer-only; ring NCE inner 2 hops, kept 1.0):
+
+| arm | all | short | mid | long range | dense | programmes W / T / L (mean) |
+|---|---|---|---|---|---|---|
+| t_none | 0.948 | 0.989 | 0.905 | 0.719 | 0.849 | 11 / 13 / 0 (0.791) |
+| ring NCE 0.1 / 1 | 0.946 / 0.857 | 0.990 / 0.760 | 0.898 / 0.233 | 0.711 / 0.687 | 0.843 / 0.683 | 11/13/0 (0.788) / 8/15/1 (0.705) |
+| context NCE 0.1 / 1 | 0.943 / 0.895 | 0.988 / 0.973 | 0.884 / 0.367 | 0.713 / 0.692 | 0.849 / 0.682 | 11/13/0 (0.788) / 8/15/1 (0.737) |
+| VICReg 0.1 / 1 | 0.901 / 0.781 | 0.972 / 0.827 | 0.235 / 0.242 | 0.662 / 0.581 | 0.678 / 0.675 | 8/14/2 (0.724) / 6/13/5 (0.675) |
+| all 0.1 / 1 | 0.898 / 0.699 | 0.969 / 0.576 | 0.236 / 0.244 | 0.659 / 0.634 | 0.682 / 0.675 | 8/15/1 (0.724) / 4/15/5 (0.653) |
+
+pe_combo (transformer-only, window + one encoding):
+
+| arm | all [slide CI] | short | mid | rings | long range | dense | directional | programmes (mean) |
+|---|---|---|---|---|---|---|---|---|
+| t_window | 0.948 [0.943, 0.953] | 0.989 | 0.904 | 0.963 | 0.719 | 0.842 | 0.239 | 11 / 13 / 0 (0.790) |
+| + Fourier | **0.965 [0.963, 0.967]** | 0.990 | 0.952 | 0.977 | 0.734 | 0.942 | 0.239 | 11 / 13 / 0 (0.809) |
+| + RoPE | 0.945 [0.940, 0.950] | 0.989 | 0.938 | 0.961 | 0.730 | 0.824 | 0.232 | 11 / 12 / 1 (0.790) |
+| + coordinates | 0.940 [0.931, 0.949] | 0.989 | 0.879 | 0.950 | 0.713 | 0.886 | 0.261 | 11 / 12 / 1 (0.793) |
+
+pe_matched (dual, global head; overall cosine; programme mean and W / T / L vs bar; unmatched counterpart in brackets):
+
+| encoding | dm_ (mask on) | dmn_ (mask off) | dmn_ programmes |
+|---|---|---|---|
+| none | 0.514 (0.527) | 0.520 (0.526) | 3 / 16 / 5 (0.652) |
+| distance | 0.839 (0.845) | 0.842 (0.843) | 6 / 16 / 2 (0.716; dn 0.654) |
+| spectral | 0.825 (0.830) | 0.840 (0.836) | 9 / 13 / 2 (0.720; dn 0.660) |
+| Fourier | 0.865 (0.846) | 0.914 (0.927) | 9 / 15 / 0 (0.763; dn 0.738) |
+| RoPE | 0.752 (0.835) | 0.776 (0.880) | 7 / 14 / 3 (0.707; dn 0.675) |
+| window | 0.840 (0.852) | 0.911 (0.929) | 8 / 14 / 2 (0.752; dn 0.709) |
+
+Local head unchanged (~0.50). Per-class (short / mid / long range) values for pe_matched are in its bench_read.md on the cluster, not read
+here (not copied).
+
+Decisions for the user:
+1. pe_combo met the adoption rule -> final PE = window + Fourier. Rerun B6 / B7 with it (the user's 12-02 rule), or (proposed, ~1.5 h)
+   one job window + Fourier x {dense, top-k} x 3 seeds, B7 not rerun (no term moved anything), then B2 with the winner.
+2. B7 dual rows: drop (proposed: the matched-dual question is answered by pe_matched) or rerun matched.
+3. Copy MA/30_11_results/bench_pe_matched and the rerun bench_pe_followup to results/ for the thesis figures (dm_ / dmn_ swap).
+
+### pe_matched per class (copied results, 2026-12-02 late)
+
+Centred cosine, global head, 3 seeds; unmatched (follow-up rerun, class-fixed) vs matched. Verdicts in notes.md 2026-12-02 (late).
+
+| arm | all | short | mid | rings | long range | dense | directional | sparse |
+|---|---|---|---|---|---|---|---|---|
+| t_window | 0.948 | 0.989 | 0.904 | 0.963 | 0.719 | 0.842 | 0.239 | 0.839 |
+| dn_window | 0.929 | 0.973 | 0.853 | 0.955 | 0.558 | 0.712 | 0.166 | 0.799 |
+| dmn_window | 0.911 | 0.964 | 0.748 | 0.931 | 0.681 | 0.714 | 0.226 | 0.831 |
+| dm_window | 0.840 | 0.666 | 0.687 | 0.938 | 0.702 | 0.736 | 0.227 | 0.833 |
+| dn_fourier | 0.927 | 0.962 | 0.825 | 0.968 | 0.636 | 0.716 | 0.200 | 0.825 |
+| dmn_fourier | 0.914 | 0.886 | 0.897 | 0.961 | 0.727 | 0.755 | 0.229 | 0.836 |
+| dm_fourier | 0.865 | 0.704 | 0.845 | 0.959 | 0.721 | 0.750 | 0.230 | 0.834 |
+| dn_none | 0.526 | 0.644 | 0.512 | 0.442 | 0.484 | 0.680 | 0.113 | 0.761 |
+| dmn_none | 0.520 | 0.652 | 0.545 | 0.432 | 0.685 | 0.692 | 0.205 | 0.818 |
+
+Mid-range seed sd 0.04-0.10 in every dual arm; dmn_fourier short sd 0.14 (seed 42). Thesis figure swap d_ / dn_ -> dm_ / dmn_ waits for
+the user's decision (2026-12-02).
+
+## B6 / B7 final (built 2026-12-02 late, not run)
+
+The user, 2026-12-02: final transformer-only model = window + Fourier (pe_combo). B6 reruns as an array with it; B7 reruns in full, with the
+matched dual without the long-range mask (dmn_window 0.911 > dm_window 0.840; the user: "mask off if it worked better"). The PE figures
+(thesis Fig. A + three-panel heatmap) now show the matched duals and NOT the combination (text, maybe an appendix plot).
+- `make_bench_yaml.py`: FINAL_ENCODING = window_fourier (`_combo(COMBOS[...])`, = pe_combo's t_window_fourier); FINAL_BACKENDS = dense,
+  Exphormer, top-k, entmax, hierarchical (Performer / linear cannot carry the window: their 02_12 B6 rows stand); FINAL_ATTENTION = dense
+  (the B7-final t arms' backend: SET IT to B6-final's winner before submitting contrastive_final). Jobs `attention_final` (prefix battf,
+  arms = backend names, twin per arm) and `contrastive_final` (prefix bconf; `t_*` final transformer-only, ring inner 2 hops; `dmn_*` =
+  dual_unmasked + window 100-3000 + MATCHED, dense, ring inner 0 = GCN reach 2; twins t_none, dmn_none), both in MA/02_12_results.
+- Checked locally: `--check` (with _validate) 5/5 and 18/18 valid, names <= 227; config diffs: B6f dense = pe_combo t_window_fourier, B6f
+  top-k = B6 top-k + Fourier, B7f t_none = B6f dense + ring inner 2, B7f dmn_none = pe_matched dmn_window (+ keys at fork defaults:
+  hierarchy off, ring inner 0); sweep_common.configure through bench_synth for both jobs.
+- bench_read: split_arm / arm_order know the two jobs (contrastive jobs ordered by their own arm table); no READ_WITH (arm names repeat
+  B6 / B7's; the Performer / linear rows are quoted from 02_12 bench_attention).
+- Fork fix with it (uncommitted): `_training.py` wrote the end-of-training checkpoint to `model.save + run_name + "model.ckpt"`, i.e.
+  BESIDE the results folder (`.../02_12_results/bench_attentionbatt_..._model.ckpt`, 48 such files in 02_12); now `os.path.join` (inside
+  the folder, where BaseModel.load's .ckpt fallback looks; plot_ranking skips `*model.ckpt`). tests/test_staged_training.py 33 passed.
+- Submit (from MA): copy make_bench_yaml.py, bench_synth.py, bench_read.py -> MA/scripts and bench_submit.sh, bench_job.sbatch -> MA/slurm
+  (all from notebooks_and_scripts/slurm/December); sync the fork (_training.py; optional, cosmetic); `bash slurm/bench_submit.sh
+  attention_final`; after reading it, set FINAL_ATTENTION, copy make_bench_yaml.py again, `bash slurm/bench_submit.sh contrastive_final`.
+  Cost: ~15 min per run; B6f 15 runs, B7f 54 runs (VICReg arms 2 passes), arrays of 20.
+
+## Read 2026-12-02 night (B6 final)
+
+Verdicts in notes.md (2026-12-02 night). Job 44191639 0-14 + smoke 44191638 + report 44191640, all ok; results/bench_attention_final.
+
+| arm | all | short | mid | rings | long range | dense | directional | programmes W / T / L (mean) | s / epoch | GiB |
+|---|---|---|---|---|---|---|---|---|---|---|
+| dense | 0.965 | 0.991 | 0.958 | 0.977 | 0.734 | 0.937 | 0.237 | 11 / 13 / 0 (0.809) | 2.62 | 1.05 |
+| top-k (k 32) | 0.965 | 0.991 | 0.958 | 0.979 | 0.732 | 0.920 | 0.236 | 11 / 13 / 0 (0.806) | 2.80 | 1.19 |
+| entmax (1.5) | 0.963 | 0.992 | 0.958 | 0.976 | 0.727 | 0.919 | 0.235 | 11 / 13 / 0 (0.804) | 6.24 | 1.49 |
+| hierarchical (routed) | 0.940 | 0.989 | 0.933 | 0.956 | 0.724 | 0.777 | 0.234 | 11 / 13 / 0 (0.783) | 3.20 | 1.77 |
+| Exphormer | 0.810 | 0.978 | 0.552 | 0.763 | 0.696 | 0.703 | 0.219 | 7 / 15 / 2 (0.732) | 2.95 | 0.26 |
+
+Dense-class seed sd: dense 0.005, top-k 0.047, entmax 0.065, hierarchical 0.044. IG top-5 dense: dense 0.412, top-k 0.380, entmax 0.394,
+hierarchical 0.076, Exphormer 0.037. The dense row equals pe_combo's t_window_fourier (0.965, programmes 0.809). Decision: FINAL_ATTENTION =
+dense (already set). Performer / linear rows stay from 02_12 bench_attention. Next: `bash slurm/bench_submit.sh contrastive_final`.
+
+## Read 2026-12-03 (B7 final)
+
+Verdicts in notes.md (2026-12-03). Job 44199799 0-53 + smoke 44199798 + report 44199800, all ok; results/bench_contrastive_final.
+Centred cosine on hidden spots (3 seeds; bar 0.682); programmes vs ref_own+context (bar mean 0.685), wins / ties / losses by > 0.05.
+
+| arm | all | short | mid | rings | long range | dense | IG top-5 mid / dense | programmes W / T / L (mean) | s / epoch | GiB |
+|---|---|---|---|---|---|---|---|---|---|---|
+| t_none | 0.965 | 0.991 | 0.958 | 0.977 | 0.734 | 0.937 | 1.00 / 0.41 | 11 / 13 / 0 (0.809) | 2.61 | 1.05 |
+| t_vicreg 0.1 | 0.912 | 0.976 | 0.230 | 0.953 | 0.666 | 0.678 | 0.12 / 0.05 | 8 / 15 / 1 (0.726) | 4.49 | 1.86 |
+| t_context_nce 0.1 | 0.962 | 0.990 | 0.953 | 0.976 | 0.722 | 0.925 | 1.00 / 0.33 | 11 / 13 / 0 (0.805) | 2.95 | 1.05 |
+| t_ring_nce 0.1 | 0.962 | 0.991 | 0.933 | 0.976 | 0.723 | 0.934 | 1.00 / 0.30 | 11 / 13 / 0 (0.804) | 2.90 | 1.05 |
+| t_all 0.1 | 0.908 | 0.975 | 0.236 | 0.947 | 0.667 | 0.682 | 0.31 / 0.04 | 8 / 15 / 1 (0.726) | 4.93 | 1.86 |
+| t_vicreg 1 | 0.791 | 0.802 | 0.243 | 0.833 | 0.582 | 0.673 | 0.05 / 0.04 | 6 / 13 / 5 (0.674) | 4.50 | 1.86 |
+| t_context_nce 1 | 0.909 | 0.972 | 0.581 | 0.942 | 0.692 | 0.684 | 0.85 / 0.05 | 8 / 15 / 1 (0.748) | 2.95 | 1.05 |
+| t_ring_nce 1 | 0.838 | 0.615 | 0.238 | 0.957 | 0.697 | 0.693 | 0.39 / 0.05 | 6 / 16 / 2 (0.691) | 2.79 | 1.05 |
+| t_all 1 | 0.659 | 0.022 | 0.242 | 0.794 | 0.639 | 0.674 | 0.35 / 0.05 | 5 / 12 / 7 (0.589) | 5.03 | 1.86 |
+| dmn_none | 0.911 | 0.964 | 0.748 | 0.931 | 0.681 | 0.714 | 0.81 / 0.04 | 8 / 14 / 2 (0.752) | 2.65 | 1.05 |
+| dmn_vicreg 0.1 | 0.856 | 0.927 | 0.630 | 0.881 | 0.660 | 0.673 | 0.37 / 0.02 | 8 / 13 / 3 (0.726) | 4.50 | 1.86 |
+| dmn_context_nce 0.1 | 0.907 | 0.967 | 0.816 | 0.926 | 0.703 | 0.714 | 0.93 / 0.05 | 8 / 15 / 1 (0.760) | 2.88 | 1.05 |
+| dmn_ring_nce 0.1 | 0.909 | 0.964 | 0.824 | 0.926 | 0.692 | 0.694 | 0.90 / 0.03 | 8 / 15 / 1 (0.757) | 3.08 | 1.05 |
+| dmn_all 0.1 | 0.843 | 0.933 | 0.685 | 0.856 | 0.656 | 0.673 | 0.91 / 0.03 | 8 / 14 / 2 (0.730) | 5.30 | 1.86 |
+| dmn_vicreg 1 | 0.638 | 0.383 | 0.258 | 0.684 | 0.606 | 0.665 | 0.35 / 0.03 | 1 / 14 / 9 (0.617) | 4.64 | 1.86 |
+| dmn_context_nce 1 | 0.785 | 0.672 | 0.816 | 0.866 | 0.693 | 0.678 | 1.00 / 0.03 | 6 / 17 / 1 (0.713) | 2.94 | 1.05 |
+| dmn_ring_nce 1 | 0.818 | 0.686 | 0.576 | 0.909 | 0.689 | 0.678 | 0.71 / 0.02 | 8 / 15 / 1 (0.705) | 3.82 | 1.05 |
+| dmn_all 1 | 0.526 | 0.581 | 0.261 | 0.501 | 0.671 | 0.675 | 0.35 / 0.03 | 3 / 17 / 4 (0.643) | 5.03 | 1.86 |
+
+Dual rows = global head (local head 0.37-0.51). Sparse 0.835-0.839 and directional 0.226-0.240 in every arm. Seed-unstable: t_ring_nce 1
+(all 0.815 / 0.868 / 0.832, short sd 0.18), t_context_nce 1 (mid sd 0.29), dmn_none (mid sd 0.089). s / epoch = last epoch only (noisy).
+Decision: final model = t_none (window + Fourier, dense, no auxiliary term); the ladder is closed. Next: B2 legnini arm.
+
+## B2 final (built 2026-12-03; run and checked 2026-12-03, notes.md "B2 final (legnini_final): run check")
+
+The user, 2026-12-03: B2 on legnini with the final models, all retrained with 3 seeds (the compare_legnini proto_ch / proto_ch_pe are not
+the models meant): the final transformer-only model, the matched dual, the original dual; main task channel masks, second task the SHH
+gene set of Legnini et al. 2023 (the paper list, `slurm/November/shh_targets.txt`; not the October identity code); and the processed
+AnnData with every embedding for the user's local analysis. Original dual = the August state 5f87a57 with its legnini config (user's pick).
+
+Arms (`slurm/December/make_legnini_yaml.py`, prefix `blf`, results + checkpoints `MA/03_12_results/legnini_final`):
+- `t` = B7f t_none with window 15-1000 um (every earlier legnini window arm's range; cells ~11 um apart) and Fourier 25 um .. 2 x diameter.
+- `dmn` = B7f dmn_none (matched dual, mask off, window only) at the same window.
+- `orig` = _proto keys, mask off, no PE, no centred q/k, no skip, type_gex_embedding None, n_embed 16, batch 3, MSELoss, uncentred
+  targets, warm-up 20 (t / dmn: 32, 1, SCE, centred, 30 = legnini_compare.yaml). Trained on the arm's task, not its node masking 0.3.
+- `_ch` channel masks 0.2; `_id` = roles induced (10) / depleted (2) / readout (4) hidden in every cell (16 genes; SHH + positional visible).
+- 6 arms x 3 seeds = 18 runs; twins t_ch / dmn_ch / orig_ch at 42. Diff against B7f checked locally (only scales, task, recipe keys);
+  `--check` 6/6 valid (names <= 185).
+
+Evaluation (`legnini_final.py`): legnini_programme.py's gene-set evaluation for every arm on the same 16 genes (roles / distance class vs
+ref_own / ref_own+context / position, PROGRAMME_BAR best). Export (`legnini_export.py`, EXTRA_EVALUATION, every run + twin): all 17
+sections, passes clean / shh (set hidden everywhere) / own (each cell hidden whole, 10 cell folds: OUT OF DISTRIBUTION for every arm) ->
+token embeddings (+ GCN for the duals); gene folds (1/5 of the panel hidden everywhere) -> held-out predictions; small PE parameters.
+Report merges into `legnini_final.h5ad` (obsm X_<run>_<pass>_<global|local>, X_<arm>_twin_..., pred_shh_<run>_<head>; layers
+pred_<arm>_<head> = seed mean of the held-out predictions; obs shh_source (top 1 % log1p SHH, pooled: 430 cells; slide1_A2-2 none) and
+dist_to_shh_um; obsm spatial_um). Merge tested locally on fake exports (4 runs -> 142 MiB; full file expected ~0.5-0.7 GB).
+
+Submit: copy make_legnini_yaml.py, legnini_final.py, legnini_export.py -> MA/scripts (make_bench_yaml.py, make_compare_yaml.py,
+make_ir_synth_yaml.py, sweep_common.py, preprocess_legnini.py already there); legnini_job.sbatch, legnini_submit.sh -> MA/slurm;
+`bash slurm/legnini_submit.sh` (smoke incl. export + merge gates the array; report merges).
+
+Phase 2, local / global split BUILT 2026-12-03 evening (notes.md "B2 phase 2"): `bash slurm/legnini_submit.sh split` (V2-V4 + Moran + the duals' heads on the _ch arms -> MA/03_12_results/legnini_split); M5 decoder split read locally (not a usable split). Same job (built late 2026-12-03, notes.md "InterScale's gene ranking for the transformer-only model"): the context split (t's local = 2-hop restricted-attention pass, full, own; exact own / near / far parts; InterScale's rank table and loadings; duals by head) -> legnini_split/context_split, reader context_split_read.py. Still not built: the other B2 readouts on the _ch arms (E7 `compare_submit.sh legnini`, condition split,
+all-cell IG map `allmap_legnini` with the SHH control) need make_compare_yaml / extra_job / attr_job pointed at the new arms and folder.
