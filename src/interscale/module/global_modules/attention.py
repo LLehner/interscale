@@ -77,6 +77,10 @@ class StructuredMask(NamedTuple):
     For the interaction read-out (``readout``; ``.claude/ccc_model_plan.md``): ``token_codes`` ``[B, S + 1]`` long, each
     token's label code (``context_query.type_key``), -1 at padding and CLS; ``same_type`` blocks every pair of a query and
     a key with one code (AMICI's exclusion of same-type neighbours).
+
+    For the evaluation's restricted context (``evaluation.context_split`` on the fused attention; ``tl.masking.restricted_pairs``):
+    ``restricted_rows`` ``[B, S + 1]`` True at every cell query, which reads only its ``allowed`` ``[3, P]`` ``(graph, query, key)``
+    pairs (every other key, CLS included, closed); blocked pairs stay blocked.
     """
 
     blocked: torch.Tensor
@@ -88,6 +92,8 @@ class StructuredMask(NamedTuple):
     hidden_keys: torch.Tensor | None = None
     token_codes: torch.Tensor | None = None
     same_type: bool = False
+    allowed: torch.Tensor | None = None
+    restricted_rows: torch.Tensor | None = None
 
 
 @dataclass(frozen=True)
@@ -747,14 +753,20 @@ class FusedAttention(ProjectedAttention):
         return max(1, self.chunk_pairs // (n_graphs * seq_len))
 
     @staticmethod
-    def _block_mask(context, blocked, padding, start, stop, n_graphs, seq_len, dtype, device) -> torch.Tensor:
+    def _block_mask(context, blocked, padding, start, stop, n_graphs, seq_len, dtype, device, allowed=None) -> torch.Tensor:
         """The additive mask of query rows ``start..stop``: ``[B, heads or 1, rows, L]``, ``-inf`` where blocked or padded.
 
-        ``blocked`` are the ``(graph, query, key)`` pairs with a query in the block, ``padding`` ``[B, L]``.
+        ``blocked`` are the ``(graph, query, key)`` pairs with a query in the block, ``padding`` ``[B, L]``; ``allowed`` (a restricted
+        context) the block's open pairs of the rows ``context.restricted_rows`` closes otherwise.
         """
         graph, query, key = blocked
         closed = torch.zeros(n_graphs, stop - start, seq_len, dtype=torch.bool, device=device)
         closed[graph, query - start, key] = True
+        if context.restricted_rows is not None:
+            g, q, k = allowed
+            open_ = torch.zeros(n_graphs, stop - start, seq_len, dtype=torch.bool, device=device)
+            open_[g, q - start, k] = True
+            closed |= context.restricted_rows[:, start:stop, None] & ~open_
         if padding is not None:
             closed |= padding[:, None, :]
         if context.hidden_keys is not None:
@@ -776,8 +788,10 @@ class FusedAttention(ProjectedAttention):
         q, k, v = (t.view(n_graphs, self.num_heads, seq_len, head_dim) for t in (q, k, v))
         args = (n_graphs, seq_len, q.dtype, q.device)
 
+        restricted = context.restricted_rows is not None
         if need_weights:
-            mask = self._block_mask(context, tuple(context.blocked), padding, 0, seq_len, *args)
+            whole = tuple(context.allowed) if restricted else None
+            mask = self._block_mask(context, tuple(context.blocked), padding, 0, seq_len, *args, allowed=whole)
             weights = torch.softmax((q / math.sqrt(head_dim)) @ k.transpose(-2, -1) + mask, dim=-1)
             weights = weights.reshape(n_rows, seq_len, seq_len)
             if self.training and self.dropout > 0.0:
@@ -785,26 +799,32 @@ class FusedAttention(ProjectedAttention):
             # The output from the very tensor returned, so a gradient hook on the map (relevance) sees its gradient.
             return weights @ v.reshape(n_rows, seq_len, head_dim), weights
 
-        # The blocked pairs sorted by query once, so each block takes its own as one slice.
+        # The blocked (and, restricted, the allowed) pairs sorted by query once, so each block takes its own as one slice.
         rows = self.block_rows(n_graphs, seq_len)
-        graph, query, key = context.blocked
-        order = torch.argsort(query)
-        graph, query, key = graph[order], query[order], key[order]
         starts = list(range(0, seq_len, rows))
-        edges = torch.tensor(starts + [seq_len], device=query.device, dtype=query.dtype)
-        bounds = torch.searchsorted(query, edges).tolist()
+
+        def by_query(pairs):
+            graph, query, key = pairs
+            order = torch.argsort(query)
+            graph, query, key = graph[order], query[order], key[order]
+            edges = torch.tensor(starts + [seq_len], device=query.device, dtype=query.dtype)
+            return (graph, query, key), torch.searchsorted(query, edges).tolist()
+
+        (graph, query, key), bounds = by_query(context.blocked)
+        (a_graph, a_query, a_key), a_bounds = by_query(context.allowed) if restricted else ((None,) * 3, [0] * (len(starts) + 1))
         dropout = self.dropout if self.training else 0.0
 
-        def block(q_rows, k_all, v_all, start, stop, lo, hi):
+        def block(q_rows, k_all, v_all, start, stop, lo, hi, a_lo, a_hi):
             blocked = (graph[lo:hi], query[lo:hi], key[lo:hi])
-            mask = self._block_mask(context, blocked, padding, start, stop, *args)
+            allowed = (a_graph[a_lo:a_hi], a_query[a_lo:a_hi], a_key[a_lo:a_hi]) if restricted else None
+            mask = self._block_mask(context, blocked, padding, start, stop, *args, allowed=allowed)
             return F.scaled_dot_product_attention(q_rows, k_all, v_all, attn_mask=mask, dropout_p=dropout)
 
         recompute = torch.is_grad_enabled() and len(starts) > 1
         outs = []
         for i, start in enumerate(starts):
             stop = min(start + rows, seq_len)
-            inputs = (q[:, :, start:stop], k, v, start, stop, bounds[i], bounds[i + 1])
+            inputs = (q[:, :, start:stop], k, v, start, stop, bounds[i], bounds[i + 1], a_bounds[i], a_bounds[i + 1])
             outs.append(checkpoint(block, *inputs, use_reentrant=False) if recompute else block(*inputs))
         return torch.cat(outs, dim=2).reshape(n_rows, seq_len, head_dim), None
 

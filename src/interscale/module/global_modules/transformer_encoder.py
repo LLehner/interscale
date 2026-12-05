@@ -29,6 +29,7 @@ from interscale.tl import (
     pad_batch,
     pad_like,
     restrict_to_neighbourhood,
+    restricted_pairs,
 )
 
 
@@ -380,12 +381,20 @@ class TransformerNodeEncoderHook(GlobalModule):
             attention_mask = attention_mask.to(dtype=torch.bool)
 
         if self.context_hops is not None:
-            # The evaluation's restricted context (evaluation.context_split): dense self-attention only.
-            if isinstance(attention_mask, StructuredMask) or self.attention_kind == "readout" or self.context_only != "none":
+            # The evaluation's restricted context (evaluation.context_split): dense self-attention, or the fused attention
+            # (the same restriction as allowed pairs, never S x S: whole sections).
+            fused = isinstance(attention_mask, StructuredMask) and self.attention_kind == "fused"
+            if (isinstance(attention_mask, StructuredMask) and not fused) or self.attention_kind == "readout" or self.context_only != "none":
                 raise ValueError(
-                    "context_hops (evaluation.context_split) needs the dense self-attention mask: not with "
-                    f"attention.kind {self.attention_kind!r}, context_only {self.context_only!r} or the hierarchy."
+                    "context_hops (evaluation.context_split) needs the dense self-attention mask or the fused attention: not "
+                    f"with attention.kind {self.attention_kind!r}, context_only {self.context_only!r} or the hierarchy."
                 )
+        if self.context_hops is not None and isinstance(attention_mask, StructuredMask):
+            allowed, rows, blocked = restricted_pairs(
+                attention_mask.blocked, batched_data.edge_index, batched_data.batch, index_nodes, n_hops=int(self.context_hops)
+            )
+            attention_mask = attention_mask._replace(blocked=blocked, allowed=allowed, restricted_rows=rows)
+        elif self.context_hops is not None:
             attention_mask = restrict_to_neighbourhood(
                 attention_mask,
                 batched_data.edge_index,

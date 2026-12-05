@@ -50,10 +50,10 @@ def _encoder(module):
     if len(found) != 1:
         raise ValueError(f"context_split reads a model with one transformer encoder; this one has {len(found)}.")
     enc = found[0]
-    if enc.hierarchy is not None or enc.context_only != "none" or enc.attention_kind not in ("dense", "topk", "entmax"):
+    if enc.hierarchy is not None or enc.context_only != "none" or enc.attention_kind not in ("dense", "topk", "entmax", "fused"):
         raise ValueError(
-            "context_split restricts the dense self-attention mask: not with the hierarchy, the context query or "
-            f"attention.kind {enc.attention_kind!r}."
+            "context_split restricts the dense self-attention mask (or the fused attention's, as allowed pairs): not with the "
+            f"hierarchy, the context query or attention.kind {enc.attention_kind!r}."
         )
     pooling = getattr(module, "pooling", None)
     if pooling is not None and getattr(pooling, "kind", "none") != "none":

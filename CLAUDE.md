@@ -327,6 +327,9 @@ time, so a sequence of ~10^5 cells (a whole CosMx section) forms no `S x S` tens
   (tens of mm) the shortcut loses whole µm, which a 15-20 µm window turns into wrong logits.
 - **Maps only when read** (`need_weights`): the explicit path, the output computed from the returned map (relevance hooks it).
 - **Dropout** is SDPA's own stream: fused and dense agree at dropout 0 or in evaluation, and pair by seed in training.
+- **The restricted context** (`evaluation.context_split`, `context_hops`; 2026-12-05): as allowed pairs (`tl.masking.restricted_pairs`,
+  `StructuredMask.allowed` / `restricted_rows`), never `S x S`, so whole sections get the 2-hop pass; equal to the dense restriction in
+  predictions and gradients, in one block and many (tested).
 
 ### Hierarchical coarse-to-fine attention (`hierarchy.kind: coarse_to_fine`; `.claude/hierarchical_attention_plan.md`)
 

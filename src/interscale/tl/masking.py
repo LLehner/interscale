@@ -1107,6 +1107,63 @@ def restrict_to_neighbourhood(
     return out.reshape(mask.shape)
 
 
+def restricted_pairs(
+    blocked: torch.Tensor,
+    edge_index: torch.Tensor,
+    batch: torch.Tensor,
+    index_nodes: list,
+    *,
+    n_hops: int,
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    """:func:`restrict_to_neighbourhood` as lists, for a backend that takes blocked pairs (the fused attention).
+
+    Returns ``(allowed, rows, blocked)``: ``allowed`` ``[3, P]`` the ``(graph, query, key)`` positions a cell query may still
+    read (the cells within ``n_hops`` hops of it, symmetrised, itself excluded), ``rows`` ``[B, S + 1]`` True at every cell query
+    (the rows the restriction closes apart from ``allowed``; CLS and padding rows False), and ``blocked`` the given blocked pairs
+    without the self-pair of every cell query left without a key, which then reads itself, as in the dense form: such a query
+    gets ``(q, q)`` in ``allowed``. Nothing here is ``S x S``.
+    """
+    if n_hops < 0:
+        raise ValueError(f"n_hops must be >= 0, got {n_hops}.")
+    device = blocked.device
+    batch = batch.to(torch.long)
+    n_graphs = len(index_nodes)
+    seq_len = max(len(nodes) for nodes in index_nodes)
+    width = seq_len + 1
+    rows = torch.zeros((n_graphs, width), dtype=torch.bool, device=device)
+    found = []
+    for b in range(n_graphs):
+        nodes_b = torch.nonzero(batch == b, as_tuple=False).flatten()
+        n_b = int(nodes_b.numel())
+        s = len(index_nodes[b])
+        rows[b, seq_len - s : seq_len] = True
+        if n_hops == 0 or n_b == 0:
+            continue
+        offset = int(nodes_b[0].item())
+        in_graph = (batch[edge_index[0]] == b) & (batch[edge_index[1]] == b)
+        pairs = _local_reach_pairs(edge_index[:, in_graph] - offset, n_b, n_hops).to(device)
+        position = _kept_positions(n_b, index_nodes[b], seq_len, device)
+        q, k = position[pairs[0]], position[pairs[1]]
+        keep = (q >= 0) & (k >= 0) & (q != k)
+        found.append(torch.stack([torch.full_like(q[keep], b), q[keep], k[keep]]))
+    allowed = torch.cat(found, dim=1) if found else torch.zeros((3, 0), dtype=torch.long, device=device)
+
+    # A query whose every allowed key is blocked (or that has none) reads itself, its self-pair unblocked.
+    def code(t):
+        return (t[0] * width + t[1]) * width + t[2]
+
+    blocked = blocked.to(device=device, dtype=torch.long)
+    open_ = allowed[:, ~torch.isin(code(allowed), code(blocked))]
+    has_key = torch.zeros((n_graphs, width), dtype=torch.bool, device=device)
+    has_key[open_[0], open_[1]] = True
+    empty = (rows & ~has_key).nonzero(as_tuple=False).t()  # [2, E]: (graph, query)
+    if empty.numel():
+        selves = torch.stack([empty[0], empty[1], empty[1]])
+        blocked = blocked[:, ~torch.isin(code(blocked), code(selves))]
+        allowed = torch.cat([allowed, selves], dim=1)
+    return allowed, rows, blocked
+
+
 def attn_mask_diagonal(batch: torch.Tensor, index_nodes: list, num_heads: int, device: torch.device) -> torch.Tensor:
     """Block self-attention only: the weakest mask, and the default.
 

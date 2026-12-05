@@ -533,6 +533,79 @@ def test_the_windowed_global_model_is_the_dense_one(chunk_pairs, max_seq_len, po
         assert torch.allclose(grads_fused[name], value, atol=1e-5, rtol=1e-4), name
 
 
+@pytest.mark.parametrize("hops", [0, 1, 2])
+@pytest.mark.parametrize(
+    ("chunk_pairs", "max_seq_len"),
+    [(2**24, 64), (2 * 37 * 4, 64), (60, 30)],
+    ids=["one block", "blocks of 4 queries", "one query per block, subsampled"],
+)
+def test_a_restricted_context_on_the_fused_attention_is_the_dense_one(hops, chunk_pairs, max_seq_len):
+    """The evaluation's restricted context (context_split: every cell query reads only the cells within ``hops`` hops; none:
+    itself) on the fused attention, as allowed pairs, predicts what the dense restriction does and gets the same gradients,
+    with the fixed centres of context_split, in one block and in many, subsampled; and it is not the unrestricted pass."""
+    from interscale.evaluation.context_split import centre_means, restricted_context
+
+    batch = _lattices()
+    dense = _build(_window_config("dense", max_seq_len=max_seq_len))
+    fused = _build(_window_config("fused", chunk_pairs=chunk_pairs, max_seq_len=max_seq_len))
+    _stir(dense)
+    fused.load_state_dict(dense.state_dict())
+    dense.eval(), fused.eval()
+    random.seed(0)
+    centres = centre_means(dense, [batch], device=torch.device("cpu"))
+    found = {}
+    for name, module in (("dense", dense), ("fused", fused)):
+        with restricted_context(module, hops, centres):
+            found[name] = _run(module, batch)
+    (pred_dense, grads_dense), (pred_fused, grads_fused) = found["dense"], found["fused"]
+    assert torch.isfinite(pred_fused).all()
+    assert torch.allclose(pred_fused, pred_dense, atol=1e-5)
+    for name, value in grads_dense.items():
+        assert torch.allclose(grads_fused[name], value, atol=1e-5, rtol=1e-4), name
+    unrestricted, _ = _run(fused, batch)
+    assert not torch.allclose(unrestricted, pred_fused, atol=1e-4)
+
+
+def test_restricted_pairs_are_the_dense_restriction():
+    """``tl.masking.restricted_pairs`` opens exactly what ``restrict_to_neighbourhood`` leaves open, subsampled, with the long-range
+    mask's blocked pairs (a query whose every neighbour is blocked reads itself)."""
+    from interscale.tl.masking import (
+        attn_mask_diagonal,
+        blocked_pairs,
+        create_transformer_attention_mask_from_edges,
+        restrict_to_neighbourhood,
+        restricted_pairs,
+    )
+
+    batch = _lattices()
+    random.seed(0)
+    index_nodes = [sorted(random.sample(range(36), 30)), list(range(25))]
+    for long_range in (0, 1):
+        for hops in (0, 1, 2):
+            if long_range:
+                mask = create_transformer_attention_mask_from_edges(
+                    batch.edge_index, batch.num_nodes, batch.batch, index_nodes, 1, n_hops=long_range, device=torch.device("cpu")
+                ).bool()
+            else:
+                mask = attn_mask_diagonal(batch.batch, index_nodes, 1, torch.device("cpu"))
+            dense = restrict_to_neighbourhood(mask, batch.edge_index, batch.batch, index_nodes, 1, n_hops=hops)
+            blocked = blocked_pairs(batch.edge_index, batch.batch, index_nodes, n_hops=long_range)
+            allowed, rows, still = restricted_pairs(blocked, batch.edge_index, batch.batch, index_nodes, n_hops=hops)
+            width = rows.shape[1]
+            closed = torch.zeros(len(index_nodes), width, width, dtype=torch.bool)
+            closed[still[0], still[1], still[2]] = True
+            open_ = torch.zeros_like(closed)
+            open_[allowed[0], allowed[1], allowed[2]] = True
+            closed |= rows[:, :, None] & ~open_
+            # padding rows and keys are the backend's (padding mask); compare the rows and keys of real tokens and CLS
+            for b, nodes in enumerate(index_nodes):
+                live = torch.zeros(width, dtype=torch.bool)
+                live[width - 1 - len(nodes) :] = True
+                got = closed[b][live][:, live]
+                want = dense.view(len(index_nodes), width, width)[b][live][:, live]
+                assert torch.equal(got, want), (long_range, hops, b)
+
+
 # --------------------------------------------------------------------------- memory
 
 
