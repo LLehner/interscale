@@ -21,6 +21,70 @@ def redraws_masks(cfg) -> bool:
     return cfg.dataset.mask_percentage > 0 or block_masking_on(cfg)
 
 
+def last_checkpoint_path(save: str, run_name: str) -> str:
+    """``<save>/<run_name>last.ckpt``: the whole training state of a chained run (:class:`LastCheckpoint`)."""
+    import os
+
+    return os.path.join(save, f"{run_name}last.ckpt")
+
+
+def unfinished_marker_path(save: str, run_name: str) -> str:
+    """``<save>/<run_name>unfinished.json``: written when a chained run stops on its time budget, removed when it ends."""
+    import os
+
+    return os.path.join(save, f"{run_name}unfinished.json")
+
+
+class LastCheckpoint(Callback):
+    """Writes the whole training state (weights, optimiser, LR scheduler, loop counters, every callback's state) to ``path``
+    at the end of every training epoch, after its validation, replacing the previous one through a temporary file.
+
+    Lightning's own ``save_last`` writes only when a top-k checkpoint was written in the same step, so with the
+    best-epoch checkpoint (``PostWarmupModelCheckpoint``, which skips the warm-up and keeps one file) it would not keep
+    the latest epoch. Resuming from this file is ``trainer.fit(..., ckpt_path=path)``.
+    """
+
+    def __init__(self, path: str):
+        super().__init__()
+        self.path = str(path)
+
+    def on_train_epoch_end(self, trainer, pl_module) -> None:
+        import os
+
+        if trainer.sanity_checking:
+            return
+        tmp = f"{self.path}.tmp"
+        trainer.save_checkpoint(tmp)
+        os.replace(tmp, self.path)
+
+
+class TimeBudget(Callback):
+    """Stops the training at the end of the first epoch that ends past ``hours`` of training (in this process).
+
+    Unlike Lightning's ``Timer`` it keeps no state in the checkpoint (a resumed run gets a new budget), it stops only at an
+    epoch's end (where :class:`LastCheckpoint` writes), and it overrides ``min_epochs``, which would otherwise keep a run
+    going past the budget until the job is killed. ``fired`` tells whether it stopped the run.
+    """
+
+    def __init__(self, hours: float):
+        super().__init__()
+        if float(hours) <= 0:
+            raise ValueError(f"the time budget must be positive, got {hours} h.")
+        self.seconds = float(hours) * 3600.0
+        self.start: float | None = None
+        self.fired = False
+
+    def on_train_start(self, trainer, pl_module) -> None:
+        self.start = time.monotonic()
+
+    def on_train_epoch_end(self, trainer, pl_module) -> None:
+        if self.start is None or time.monotonic() - self.start < self.seconds:
+            return
+        self.fired = True
+        trainer.should_stop = True
+        trainer.fit_loop.min_epochs = None  # min_epochs would ignore should_stop until it is met
+
+
 class PostWarmupModelCheckpoint(ModelCheckpoint):
     """``ModelCheckpoint`` that ignores every epoch before ``start_epoch``.
 

@@ -47,6 +47,12 @@ def get_optim_cfg(cfg):
     # lr_warmup, matching chen22. `_validate_optim` enforces the invariant at config-load time
     # rather than leaving it to each dataset to remember.
     cfg.optim.min_epochs = 40
+    # Chained jobs, for a run longer than one cluster job (train(), "Chained jobs"): `max_time_h` > 0 stops the training at
+    # the end of the first epoch past that many hours (min_epochs notwithstanding) and leaves `<model.save>/<run name>last.ckpt`
+    # (the whole training state, written every epoch) and `<run name>unfinished.json`; `resume` continues from that file when
+    # it exists. 0 / False: off, the trainer as before. Neither enters the run name.
+    cfg.optim.max_time_h = 0.0
+    cfg.optim.resume = False
     # Metric driving EarlyStopping / ModelCheckpoint / the LR scheduler.
     # "auto" -> val_f1_macro for classification, val_loss for regression.
     cfg.optim.monitor = "auto"

@@ -256,6 +256,16 @@ one phase, unchanged), `local_then_global`, `local_then_global_ft`, `alternating
   `schedule/phase<k>_<metric>`): `drift_<component>`, the relative change of that component's
   weights (0 when frozen), and the phase's last validation losses.
 
+### Chained jobs (`optim.max_time_h`, `optim.resume`; `train._utils.LastCheckpoint`, `TimeBudget`)
+
+For a run longer than one cluster job (whole vannan samples, 2026-12-05). `max_time_h` > 0 stops the training at the end of the first
+epoch past that many hours -- `min_epochs` notwithstanding -- and leaves `<model.save>/<run name>last.ckpt` (the whole training state,
+written after every epoch's validation) and `<run name>unfinished.json`; nothing is restored, validated, tested or saved as final.
+`resume` continues from that file when it exists (`trainer.fit(ckpt_path=...)`, reseeded with `seed + 1000 * (epochs done + 1)` so the
+masks do not replay), and the run that reaches its last epoch removes the marker and does everything a run does at its end. Joint
+schedule only, needs `model.save`; off (0 / False), no callback is built. Neither key enters the run name. `model.training_finished_`
+says whether the call ended the run. Tested in `tests/test_resume_training.py`.
+
 ### Distance prior per head and visible keys only (`.claude/roadmap.md`, T1)
 
 `pe.bias: [distance]` with `pe.distance.kind: scales` (`ScaledDistanceBias`) gives head `h` the window

@@ -1,3 +1,4 @@
+import json
 import math
 import os
 
@@ -14,14 +15,18 @@ from interscale.tl.utils import get_model_filename_prefix
 from interscale.train._schedule import component_modules, freezing, phase_epochs, phase_warmup, schedule_phases
 from interscale.train._trainingplans import TrainingPlan
 from interscale.train._utils import (
+    LastCheckpoint,
     MetricsHistory,
     NodeMaskResampleCallback,
     PostWarmupEarlyStopping,
     PostWarmupModelCheckpoint,
     StepOffsetWandbLogger,
+    TimeBudget,
     build_efficiency_monitor,
+    last_checkpoint_path,
     redraws_masks,
     train_gene_means,
+    unfinished_marker_path,
 )
 
 # from interscale.model.base._trainer import TrainRunner
@@ -394,6 +399,32 @@ class NodeMaskingTrainingPlan:
                     save_top_k=1,
                 )
 
+        # Chained jobs (optim.max_time_h, optim.resume): the whole training state every epoch, a time budget, and the run's
+        # last state to continue from. Off, nothing below is built and the trainer is the one it always was.
+        last_callback, budget_callback, resume_from = None, None, None
+        chained = float(self._cfg.optim.get("max_time_h", 0.0) or 0.0) > 0 or bool(self._cfg.optim.get("resume", False))
+        if chained:
+            if staged:
+                raise ValueError("optim.max_time_h / optim.resume: one phase only (optim.schedule joint); a schedule is not resumable.")
+            if self._cfg.model.save is None:
+                raise ValueError("optim.max_time_h / optim.resume need model.save: the run's last state is kept there.")
+            chain_name = get_model_filename_prefix(self._cfg, self.local_component, self.global_component)
+            last_path = last_checkpoint_path(self._cfg.model.save, chain_name)
+            marker_path = unfinished_marker_path(self._cfg.model.save, chain_name)
+            os.makedirs(self._cfg.model.save, exist_ok=True)
+            last_callback = LastCheckpoint(last_path)
+            if float(self._cfg.optim.get("max_time_h", 0.0) or 0.0) > 0:
+                budget_callback = TimeBudget(float(self._cfg.optim.max_time_h))
+            if bool(self._cfg.optim.get("resume", False)) and os.path.exists(last_path):
+                resume_from = last_path
+                done = int(torch.load(last_path, map_location="cpu", weights_only=False).get("epoch", 0))
+                # A new random stream for the epochs to come (masks, dropout, batch order): reseeding with the run's seed
+                # alone would replay the draws of its first epochs.
+                seed_everything(int(self._cfg.optim.seed) + 1000 * (done + 1), workers=True)
+                print(f"Resuming from {last_path} (epoch {done} done of {max_epochs}); seed {self._cfg.optim.seed} + {1000 * (done + 1)}")
+            elif bool(self._cfg.optim.get("resume", False)):
+                print(f"optim.resume: no {last_path} yet, so the run starts from scratch")
+
         # Create list of callbacks and filter out None values
         callbacks = [
             callback
@@ -406,6 +437,8 @@ class NodeMaskingTrainingPlan:
                 checkpoint_callback,
                 probe_callback,
                 efficiency_callback,
+                budget_callback,
+                last_callback,
             ]
             if callback is not None
         ]
@@ -459,7 +492,9 @@ class NodeMaskingTrainingPlan:
                 **trainer_kwargs,
             )
 
-            trainer.fit(training_plan, datamodule)
+            # The last state is this run's own file and holds the config (not only tensors): loaded whole.
+            fit_kwargs = {"ckpt_path": resume_from, "weights_only": False} if resume_from else {}
+            trainer.fit(training_plan, datamodule, **fit_kwargs)
             if logger is not None:
                 # The next phase's trainer counts from 0 again; its points go after this phase's.
                 logger.step_offset += trainer.global_step
@@ -467,6 +502,25 @@ class NodeMaskingTrainingPlan:
                 self._record_phase(index, start)
             if not last:
                 return
+            if chained:
+                early = performance_callback is not None and performance_callback.stopped_epoch > 0
+                interrupted = budget_callback is not None and budget_callback.fired and not early
+                interrupted = interrupted and trainer.current_epoch < int(max_epochs)
+                if interrupted:
+                    # Stopped on the time budget: no best-epoch restore, no validation or test, no final save -- the next
+                    # job continues from last_path (optim.resume) and does all of that when the run ends.
+                    with open(marker_path, "w") as handle:
+                        json.dump({"epochs_done": int(trainer.current_epoch), "max_epochs": int(max_epochs),
+                                   "last_checkpoint": last_path}, handle)  # fmt: skip
+                    print(f"Time budget ({self._cfg.optim.max_time_h} h) reached after epoch {trainer.current_epoch} of {max_epochs}: "
+                          f"state in {last_path}, marker {marker_path}; resume with optim.resume")  # fmt: skip
+                    if self.wandb_use and logger is not None:
+                        logger.finalize("success")
+                    self.training_finished_ = False
+                    return
+                if os.path.exists(marker_path):
+                    os.remove(marker_path)
+            self.training_finished_ = True
 
             # EarlyStopping does not restore best weights and ModelCheckpoint only writes them to
             # disk. Without this, the validate()/test() calls below -- and the save() further down --
